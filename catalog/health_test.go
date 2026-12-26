@@ -2,19 +2,19 @@ package main
 import("testing";"reflect")
 func TestHealthRanking(t *testing.T){
  now:=int64(100000);p:=[]Profile{{ID:"failed"},{ID:"unknown"},{ID:"slow"},{ID:"fast"},{ID:"old"}}
- h:=map[string]Health{"failed":{"FAIL",0,now},"slow":{"OK",900,now},"fast":{"OK",150,now},"old":{"OK",1,now-healthTTL}}
+ h:=map[string]Health{"failed":{"FAIL",0,now,0,6},"slow":{"OK",900,now,6,6},"fast":{"OK",150,now,6,6},"old":{"OK",1,now-healthTTL,6,6}}
  rankCandidates(p,h,"slow",now)
  got:=[]string{};for _,x:=range p{got=append(got,x.ID)}
  if !reflect.DeepEqual(got,[]string{"fast","slow","unknown","old","failed"}){t.Fatal(got)}
 }
 func TestPruneOnlyFreshFailuresInCountry(t *testing.T){
  now:=int64(100000);p:=[]Profile{{Country:"UA",ID:"failed"},{Country:"UA",ID:"unknown"},{Country:"RU",ID:"other"},{Country:"UA",ID:"old"}}
- h:=map[string]Health{"failed":{"FAIL",0,now},"other":{"FAIL",0,now},"old":{"FAIL",0,now-healthTTL}}
+ h:=map[string]Health{"failed":{"FAIL",0,now,0,6},"other":{"FAIL",0,now,0,6},"old":{"FAIL",0,now-healthTTL,0,6}}
  got,n:=pruneFailed(p,h,"UA",now)
  if n!=1||!reflect.DeepEqual(got,p[1:]){t.Fatal(n,got)}
 }
 func TestScanBatch(t *testing.T){
- p:=make([]Profile,25);p[0].ID="recent";h:=map[string]Health{"recent":{"OK",20,100000}}
+ p:=make([]Profile,25);p[0].ID="recent";h:=map[string]Health{"recent":{"OK",20,100000,6,6}}
  got:=scanCandidates(p,h,100000)
  if len(got)!=20||got[0].ID=="recent"{t.Fatal("scan prioritization failed")}
 }
@@ -26,4 +26,11 @@ func TestDeferAvoided(t *testing.T) {
  p:=[]Profile{{ID:a},{ID:b},{ID:c}}
  got:=deferAvoided(p,[]string{a})
  if got[0].ID!=b||got[1].ID!=c||got[2].ID!=a{t.Fatal(got)}
+}
+
+func TestMultiProbeRanking(t *testing.T){
+ now:=int64(100000);p:=[]Profile{{ID:"fast"},{ID:"full"},{ID:"partial"},{ID:"unknown"},{ID:"bad"}}
+ h:=map[string]Health{"fast":{"OK",100,now,4,6},"full":{"OK",500,now,6,6},"partial":{"PARTIAL",50,now,3,6},"bad":{"FAIL",0,now,0,6}}
+ rankCandidates(p,h,"",now);if p[0].ID!="full"||p[1].ID!="fast"||p[2].ID!="partial"||p[4].ID!="bad"{t.Fatal(p)}
+ for i:=range p{p[i].Country="UA"};got,n:=pruneFailed(p,h,"UA",now);if n!=1||len(got)!=4||got[2].ID!="partial"{t.Fatal(got,n)}
 }
