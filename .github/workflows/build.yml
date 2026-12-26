@@ -28,6 +28,7 @@ jobs:
           node --check /tmp/nova-ui.js
           node scripts/test_catalog_ui.js
           python3 scripts/test_recovery.py
+          python3 scripts/test_upgrade.py
           python3 -m json.tool app/appinfo.json >/dev/null
       - name: Test and build country catalog helper
         run: |
@@ -41,19 +42,22 @@ jobs:
       - name: Package webOS application
         run: |
           mkdir -p dist
+          python3 scripts/stage_backend.py
+          python3 -c 'from pathlib import Path; s=Path("app/index.html").read_text(); Path("/tmp/nova-staged.js").write_text(s.split("<script>")[1].split("</script>")[0])'
+          node --check /tmp/nova-staged.js
           ares-package --no-minify -o dist app
-          test -s dist/com.novatunnel.tv_0.6.1_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.6.1_all.ipk
+          test -s dist/com.novatunnel.tv_0.6.2_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.6.2_all.ipk
           cp controller.sh scripts/import_profiles.py scripts/install.sh INSTALL-RU.md INSTALL-EN.md dist/
           (cd dist && sha256sum *.ipk controller.sh import_profiles.py catalog-tool install.sh INSTALL-RU.md INSTALL-EN.md > SHA256SUMS)
-          (cd dist && zip ../NovaTunnel-TV-0.6.1-install.zip *.ipk controller.sh import_profiles.py catalog-tool install.sh INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
+          (cd dist && zip ../NovaTunnel-TV-0.6.2-install.zip *.ipk controller.sh import_profiles.py catalog-tool install.sh INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.6.1-alpha
+          name: NovaTunnel-TV-0.6.2-alpha
           path: |
             dist/
-            NovaTunnel-TV-0.6.1-install.zip
+            NovaTunnel-TV-0.6.2-install.zip
           if-no-files-found: error
   prepare-release:
     needs: package
@@ -69,12 +73,12 @@ jobs:
     steps:
       - name: Prepare draft for owner review
         run: |
-          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.6.1-alpha -D bundle
-          test -s bundle/NovaTunnel-TV-0.6.1-install.zip
+          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.6.2-alpha -D bundle
+          test -s bundle/NovaTunnel-TV-0.6.2-install.zip
           cd bundle
-          sha256sum NovaTunnel-TV-0.6.1-install.zip > NovaTunnel-TV-0.6.1-install.zip.sha256
-          if gh release view v0.6.1-alpha >/dev/null 2>&1; then
+          sha256sum NovaTunnel-TV-0.6.2-install.zip > NovaTunnel-TV-0.6.2-install.zip.sha256
+          if gh release view v0.6.2-alpha >/dev/null 2>&1; then
             echo "Release already exists; not replacing it."
           else
-            gh release create v0.6.1-alpha NovaTunnel-TV-0.6.1-install.zip NovaTunnel-TV-0.6.1-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.6.1 Alpha" --notes "Experimental rooted LG webOS ARM64 Ethernet client. Read the included Russian or English installation guide. Fresh-device installer not yet hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch. Public relays are untrusted. No private identity bundled."
+            gh release create v0.6.2-alpha NovaTunnel-TV-0.6.2-install.zip NovaTunnel-TV-0.6.2-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.6.2 Alpha" --notes "Experimental rooted LG webOS ARM64 Ethernet client. Read the included Russian or English installation guide. Fresh-device installer not yet hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch. Public relays are untrusted. No private identity bundled."
           fi
