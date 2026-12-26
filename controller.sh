@@ -124,7 +124,7 @@ supervisor)
   RESULT="ERROR: recovery supervisor stopped"
   finish_supervisor() {
     printf '%s\n' "$RESULT" > "$BASE/last-state"
-    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed"
     rmdir "$RUN" || true
   }
   trap finish_supervisor EXIT
@@ -132,7 +132,7 @@ supervisor)
   RETRIES=0
   while :; do
     if [ -f "$RUN/stop" ]; then RESULT=OFF; break; fi
-    rm -f "$RUN/session-result" "$RUN/healthy-since"
+    rm -f "$RUN/session-result" "$RUN/healthy-since" "$RUN/last-failed"
     /bin/sh "$SELF" worker 0 "$SLOT" supervised &
     CHILD=$!
     # Signal-interrupted waits must not release the session lock early.
@@ -149,7 +149,7 @@ supervisor)
     if [ -s "$RUN/healthy-since" ]; then
       read -r SINCE < "$RUN/healthy-since"
       NOW=$(awk '{print int($1)}' /proc/uptime)
-      case "$NOW:$SINCE" in *[!0-9:]*|:*|*:) ;; *) if [ "$((NOW-SINCE))" -ge 300 ]; then RETRIES=0; rm -f "$RUN/avoid"; fi;; esac
+      case "$NOW:$SINCE" in *[!0-9:]*|:*|*:) ;; *) if [ "$((NOW-SINCE))" -ge 300 ]; then RETRIES=0; rm -f "$RUN/avoid"; if [ -s "$RUN/last-failed" ]; then cp "$RUN/last-failed" "$RUN/avoid"; fi; fi;; esac
     fi
     RETRIES=$((RETRIES+1))
     if [ "$RETRIES" -gt 3 ]; then RESULT="ERROR: automatic reconnect exhausted"; break; fi
@@ -208,7 +208,7 @@ retry() {
 }
 avoid_candidate() {
   [ "$SUPERVISED" = 1 ] || return 0
-  if printf '%s\n' "${ID:-}" | grep -Eq '^[0-9a-f]{64}$'; then printf '%s\n' "$ID" >> "$RUN/avoid"; fi
+  if printf '%s\n' "${ID:-}" | grep -Eq '^[0-9a-f]{64}$'; then printf '%s\n' "$ID" >> "$RUN/avoid"; printf '%s\n' "$ID" > "$RUN/last-failed"; fi
 }
 check_stop() { [ ! -f "$RUN/stop" ] || exit 0; }
 cd "$BASE" || die "controller directory unavailable"
