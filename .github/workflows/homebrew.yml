@@ -1,9 +1,15 @@
 name: Publish Homebrew catalog
 on:
-  push:
+  workflow_run:
+    workflows: ["Build NovaTunnel TV"]
+    types: [completed]
     branches: [main]
-    paths: ['.github/workflows/homebrew.yml', 'scripts/homebrew_feed.py']
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Successful 0.6.1 build run ID"
+        required: true
+        default: "51972317873"
 permissions:
   contents: write
   actions: read
@@ -12,46 +18,61 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SOURCE_RUN: '51968468651'
-      SOURCE_SHA: '95cbe2d32262940d1ae8e6d08658189a71b14cbf'
-      VERSION: '0.5.3'
+      SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+      APPROVED_SHA: 'cca268fb405385768bacf250548ccbdf3a3d9c9e'
+      VERSION: '0.6.1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Fetch previously verified package
+      - name: Fetch and verify approved package
         run: |
           set -eu
-          gh run view "$SOURCE_RUN" --json conclusion,headSha,headBranch | python3 -c 'import json,os,sys; x=json.load(sys.stdin); assert x["conclusion"]=="success" and x["headSha"]==os.environ["SOURCE_SHA"] and x["headBranch"]=="main"'
+          gh run view "$SOURCE_RUN" --json conclusion,headSha,headBranch,workflowName > /tmp/nova-run.json
+          python3 -c 'import json; x=json.load(open("/tmp/nova-run.json")); assert x["conclusion"]=="success" and x["headBranch"]=="main" and x["workflowName"]=="Build NovaTunnel TV"'
+          SOURCE_SHA=$(python3 -c 'import json; print(json.load(open("/tmp/nova-run.json"))["headSha"])')
+          if [ "$SOURCE_SHA" != "$APPROVED_SHA" ]; then
+            gh api "repos/$GH_REPO/compare/$APPROVED_SHA...$SOURCE_SHA" > /tmp/nova-compare.json
+            python3 -c 'import json; x=json.load(open("/tmp/nova-compare.json")); assert x["status"] in ("ahead","identical"); assert all(f["filename"]==".github/workflows/homebrew.yml" for f in x["files"])'
+          fi
           gh run download "$SOURCE_RUN" -n "NovaTunnel-TV-$VERSION-alpha" -D bundle
           mkdir -p publish
           python3 scripts/icons.py
           python3 scripts/homebrew_feed.py bundle publish "$VERSION"
-      - name: Publish UI only (existing root modules required)
+          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Requires NovaTunnel 0.6.1 controller and catalog-tool installed separately. Homebrew updates the UI only; old modules do not enable recovery or server scans. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
+          cp "bundle/NovaTunnel-TV-$VERSION-install.zip" publish/
+          (cd publish && sha256sum "NovaTunnel-TV-$VERSION-install.zip" > "NovaTunnel-TV-$VERSION-install.zip.sha256")
+      - name: Publish UI and separate installation archive
         run: |
           set -eu
           cd publish
+          IPK="com.novatunnel.tv_${VERSION}_all.ipk"
+          ZIP="NovaTunnel-TV-$VERSION-install.zip"
           if gh release view homebrew >/dev/null 2>&1; then
             gh release view homebrew --json isDraft --jq '.isDraft' | grep -qx false
-            # Never replace an IPK at an existing versioned URL.
             mkdir -p previous
-            if gh release download homebrew -p "com.novatunnel.tv_${VERSION}_all.ipk" -D previous; then
-              cmp "previous/com.novatunnel.tv_${VERSION}_all.ipk" "com.novatunnel.tv_${VERSION}_all.ipk"
-            else
-              gh release upload homebrew "com.novatunnel.tv_${VERSION}_all.ipk"
-            fi
+            for file in "$IPK" "$ZIP" "$ZIP.sha256"; do
+              if gh release download homebrew -p "$file" -D previous; then
+                cmp "previous/$file" "$file"
+              else
+                gh release upload homebrew "$file"
+              fi
+            done
             gh release upload homebrew icon.png apps.json --clobber
+            gh release edit homebrew --notes "NovaTunnel TV 0.6.1 Alpha. Homebrew installs the UI only. Upgrade the existing controller and catalog-tool from the matching installation ZIP separately before using the new functions. Rooted ARM64 webOS with Ethernet required. Recovery and scans are not hardware-tested. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           else
-            gh release create homebrew "com.novatunnel.tv_${VERSION}_all.ipk" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "UI only for rooted LG webOS with existing compatible NovaTunnel controller and network modules. Does not install root or network modules. IPv6 and DNS may bypass VPN; public relay operators are untrusted. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "UI only; requires separately installed 0.6.1 controller and catalog-tool. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           fi
-      - name: Verify published feed and package
+      - name: Verify published feed, IPK and installation archive
         run: |
-          curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/homebrew/apps.json" -o /tmp/apps.json
-          cmp publish/apps.json /tmp/apps.json
-          curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/homebrew/com.novatunnel.tv_${VERSION}_all.ipk" -o /tmp/nova.ipk
-          cmp "publish/com.novatunnel.tv_${VERSION}_all.ipk" /tmp/nova.ipk
+          set -eu
+          for file in apps.json "com.novatunnel.tv_${VERSION}_all.ipk" "NovaTunnel-TV-$VERSION-install.zip" "NovaTunnel-TV-$VERSION-install.zip.sha256"; do
+            curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/homebrew/$file" -o "/tmp/$file"
+            cmp "publish/$file" "/tmp/$file"
+          done
