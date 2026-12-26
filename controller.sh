@@ -36,7 +36,15 @@ status)
   elif [ -f "$BASE/last-state" ]; then cat "$BASE/last-state"; else echo "OFF"; fi
   exit 0 ;;
 stop)
-  if [ -d "$RUN" ]; then touch "$RUN/stop"; echo "STOP_REQUESTED"; else echo "OFF"; fi
+  if [ -d "$RUN" ]; then touch "$RUN/stop"; echo "STOP_REQUESTED"
+  else
+    if ip link show "$TUN" >/dev/null 2>&1 || [ -n "$(ip -4 route show exact 0.0.0.0/1)" ] || [ -n "$(ip -4 route show exact 128.0.0.0/1)" ] || [ -n "$(ip -4 route show exact "$PEER/32")" ]; then
+      echo "ERROR: inspect remaining routes through SSH"
+    else
+      rm -f "$BASE/last-state"
+      echo "OFF"
+    fi
+  fi
   exit 0 ;;
 start|start-long)
   LEASE=120
@@ -139,7 +147,12 @@ TRACE=https://www.cloudflare.com/cdn-cgi/trace
 curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE" | grep -q '^warp=on$' || die "entry WARP proof failed"
 ENTRY=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE" | grep '^ip=' | head -n 1 | cut -d= -f2)
 [ -n "$ENTRY" ] || die "entry IP missing"
-curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 15 "$TRACE" >/dev/null || die "selected proxy not reachable"
+EXIT_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 15 "$TRACE") || die "selected proxy not reachable"
+EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+[ -n "$EXIT_IP" ] || die "selected proxy has no verified IPv4 exit"
+if [ "$SLOT" != 00 ]; then
+  [ "$EXIT_IP" != "$ENTRY" ] || die "selected proxy exit equals WARP entry"
+fi
 check_stop
 ./hev hev.yml > hev.log 2>&1 &
 H=$!
@@ -163,7 +176,7 @@ prove() {
     printf '%s\n' "$DATA" | grep -q '^warp=on$' || return 1
   else
     # A third-party exit need not report warp=on; reject unchanged entry IP.
-    [ "$PUB" != "$ENTRY" ] || return 1
+    [ "$PUB" != "$ENTRY" ] && [ "$PUB" = "$EXIT_IP" ] || return 1
   fi
   return 0
 }
