@@ -43,8 +43,10 @@ class RecoveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             base = pathlib.Path(d)
             (base/"run").mkdir()
+            if mode=="manual": (base/"run"/"pin").write_text("0123456789\n")
             (base/"child.sh").write_text("""
                 [ "$1" = worker ] && [ "$2" = 0 ] && [ "$3" = UA ] && [ "$4" = supervised ] || exit 99
+                if [ "$MODE" = manual ]; then [ "$(cat "$BASE/run/pin")" = 0123456789 ] || exit 99; fi
                 N=0; if [ -f "$BASE/count" ]; then read -r N < "$BASE/count"; fi
                 N=$((N+1)); echo "$N" > "$BASE/count"
                 case "$MODE" in
@@ -76,6 +78,9 @@ class RecoveryTest(unittest.TestCase):
 
     def test_bounded_retries(self):
         self.supervisor("retry", 4, "ERROR: automatic reconnect exhausted")
+
+    def test_manual_retries_keep_pin(self):
+        self.supervisor("manual", 4, "ERROR: selected server unavailable; choose another or automatic")
 
     def test_stop_during_backoff(self):
         self.supervisor("stop", 1, "OFF")
