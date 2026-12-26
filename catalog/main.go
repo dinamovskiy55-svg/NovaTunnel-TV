@@ -52,6 +52,7 @@ func main(){
  p:=read(a[2]);candidates:=[]Profile{};for _,x:=range p{if a[3]=="AA"||x.Country==a[3]{candidates=append(candidates,x)}};if len(candidates)==0{fail()}
  rand.New(rand.NewSource(time.Now().UnixNano())).Shuffle(len(candidates),func(i,j int){candidates[i],candidates[j]=candidates[j],candidates[i]})
  prev,_:=os.ReadFile(a[5]);rankCandidates(candidates,readHealth(filepath.Join(filepath.Dir(a[2]),"health.tsv")),strings.TrimSpace(string(prev)),time.Now().Unix())
+ avoid,_:=os.ReadFile(filepath.Join(a[4],"avoid")); candidates=deferAvoided(candidates,strings.Fields(string(avoid)))
  if len(candidates)>6{candidates=candidates[:6]}
  writeCandidates(candidates,a[4])
  default:fail()
