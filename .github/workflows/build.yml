@@ -29,13 +29,13 @@ jobs:
         run: |
           mkdir -p dist
           ares-package --no-minify -o dist app
-          test -s dist/com.novatunnel.tv_0.2.0_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.2.0_all.ipk
+          test -s dist/com.novatunnel.tv_0.3.0_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.3.0_all.ipk
           cp controller.sh dist/
           (cd dist && sha256sum *.ipk controller.sh > SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.2-alpha
+          name: NovaTunnel-TV-0.3-alpha
           path: dist/
           if-no-files-found: error
