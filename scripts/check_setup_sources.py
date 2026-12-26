@@ -15,7 +15,8 @@ assets=[shlex.split(line)[1:] for line in source.splitlines() if line.startswith
 assert len(assets)==6
 sizes={"arm64":{},"armv7":{}}
 with tempfile.TemporaryDirectory() as d:
-    for url,name,expected in assets:
+    for url,name,expected,limit in assets:
+        assert limit in ('$XZIP_K','$AZIP_K','$H_K')
         path=pathlib.Path(d)/name
         subprocess.run(["curl","-fsSL","--proto","=https","--proto-redir","=https","--max-time","120","--max-filesize","104857600",url,"-o",str(path)],check=True)
         assert hashlib.sha256(path.read_bytes()).hexdigest()==expected, "Upstream checksum mismatch: "+name
