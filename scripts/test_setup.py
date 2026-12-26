@@ -19,7 +19,7 @@ class SetupTest(unittest.TestCase):
             root = pathlib.Path(d)
             base, src, files = (root/x for x in ("base","bundle","fixtures"))
             src.mkdir(); files.mkdir()
-            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.7.2;; status) echo OFF;; catalog) echo BACKEND\\|0.7.2;; esac\n")
+            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.7.3;; status) echo OFF;; catalog) echo BACKEND\\|0.7.3;; esac\n")
             (src/"catalog-tool").write_text("#!/bin/sh\nexit 0\n")
             (src/"catalog-tool-armv7").write_text("#!/bin/sh\nexit 0\n")
             xray = files/"xray"; xray.write_text("#!/bin/sh\nexit 0\n")
@@ -42,8 +42,9 @@ while :; do sleep 1; done
                 shell=shell.replace(token,hashlib.sha256((src/name).read_bytes()).hexdigest())
             for line in SOURCE.splitlines():
                 if line.startswith("fetch "):
-                    _,url,name,digest=shlex.split(line)
+                    _,url,name,digest,limit=shlex.split(line)
                     shell=shell.replace(digest,hashlib.sha256((files/name).read_bytes()).hexdigest())
+            shell=shell.replace("@SPACE_ARM64@","8 64 64 64 64 4").replace("@SPACE_ARMV7@","8 64 64 64 64 4")
             if mode=="hash": (files/"xray.zip").write_bytes(b"corrupt")
             if mode=="existing":
                 base.mkdir(mode=0o700)
@@ -73,6 +74,7 @@ curl(){
 """
             mocks=mocks.replace("echo aarch64","echo "+arch)
             if mode=="warp": mocks=mocks.replace("&& printf 'warp=on\\n'","&& false") + "\nsleep(){ :; }\n"
+            if mode=="space": mocks=mocks.replace("999998","30000")
             if mode=="route": mocks=mocks.replace("*) return 0;;","*) echo '0.0.0.0/1 dev novatvtest';;")
             shell=shell.replace("export PATH","export PATH\nFIXTURES="+shlex.quote(str(files))+"\n"+mocks)
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=20)
@@ -93,16 +95,18 @@ curl(){
             else:
                 self.assertNotEqual(p.returncode,0,p.stdout+p.stderr)
                 self.assertTrue((base/"setup-error").exists())
+                if mode=="space": self.assertIn("Free space: 29 MiB; need 37 MiB (setup)",(base/"setup-error").read_text())
                 for f in names: self.assertFalse((base/f).exists(),f)
                 self.assertFalse((base/"run").exists())
             probe=PROBE.replace("BASE=/var/lib/novatunnel-tv","BASE="+shlex.quote(str(base)))
             probe=probe.replace("RUN=\"$BASE/run\"","RUN=\"$BASE/run\"\nid(){ echo 0; }")
             out=subprocess.run(["sh","-c",probe,"sh","status"],capture_output=True,text=True,check=True).stdout.strip()
             if mode=="ok": self.assertEqual(out,"OFF")
-            elif mode in ("hash","warp","route"): self.assertTrue(out.startswith("SETUP_ERROR:"),out)
+            elif mode in ("hash","warp","route","space"): self.assertTrue(out.startswith("SETUP_ERROR:"),out)
 
     def test_fresh_setup(self): self.run_case("ok")
     def test_armv7_setup(self): self.run_case("ok","armv7l")
+    def test_low_space(self): self.run_case("space")
     def test_checksum_failure(self): self.run_case("hash")
     def test_preserve_identity(self): self.run_case("existing")
     def test_busy(self): self.run_case("busy")
