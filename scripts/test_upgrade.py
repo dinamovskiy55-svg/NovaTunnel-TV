@@ -18,7 +18,7 @@ class UpgradeTest(unittest.TestCase):
             base.mkdir(mode=0o700)
             src.mkdir()
             old = b"#!/bin/sh\nprintf '%s\\n' 0.6.1\n"
-            new = b"#!/bin/sh\nprintf '%s\\n' 0.6.4\n"
+            new = b"#!/bin/sh\nprintf '%s\\n' 0.6.5\n"
             helper = b"#!/bin/sh\nexit 0\n"
             for name in ("controller.sh", "catalog-tool", "xray", "aether", "hev"):
                 p = base/name
