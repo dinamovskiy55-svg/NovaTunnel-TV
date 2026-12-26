@@ -5,10 +5,10 @@ umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 BASE=/var/lib/novatunnel-tv
-IPK=com.novatunnel.tv_0.7.1_all.ipk
+IPK=com.novatunnel.tv_0.7.2_all.ipk
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "Run on the rooted TV via SSH"
-[ "$(uname -m)" = aarch64 ] || die "Only ARM64 is supported"
+[ "$(uname -m)" = aarch64 ] || die "SSH fallback supports ARM64 only; use Homebrew setup for ARMv7"
 [ -c /dev/net/tun ] || die "TUN device missing"
 for cmd in ip curl sha256sum tar unzip nohup luna-send-pub mktemp awk; do
   command -v "$cmd" >/dev/null || die "Missing tool: $cmd"
