@@ -14,13 +14,14 @@ SRC_PATH = "/media/developer/apps/usr/palm/applications/com.novatunnel.tv/backen
 SECOND_PATH = "/media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend"
 
 class SetupTest(unittest.TestCase):
-    def run_case(self, mode):
+    def run_case(self, mode, arch="aarch64"):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)
             base, src, files = (root/x for x in ("base","bundle","fixtures"))
             src.mkdir(); files.mkdir()
-            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.7.1;; status) echo OFF;; catalog) echo BACKEND\\|0.7.1;; esac\n")
+            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.7.2;; status) echo OFF;; catalog) echo BACKEND\\|0.7.2;; esac\n")
             (src/"catalog-tool").write_text("#!/bin/sh\nexit 0\n")
+            (src/"catalog-tool-armv7").write_text("#!/bin/sh\nexit 0\n")
             xray = files/"xray"; xray.write_text("#!/bin/sh\nexit 0\n")
             aether = files/"aether"
             aether.write_text("""#!/bin/sh
@@ -37,7 +38,7 @@ while :; do sleep 1; done
             shell=SOURCE.replace("BASE=/var/lib/novatunnel-tv","BASE="+shlex.quote(str(base)))
             shell=shell.replace(SRC_PATH,str(src)).replace(SECOND_PATH,str(root/"missing"))
             shell=shell.replace("[ -c /dev/net/tun ]","true")
-            for token,name in (("@CONTROLLER_SHA@","controller.sh"),("@CATALOG_SHA@","catalog-tool")):
+            for token,name in (("@CONTROLLER_SHA@","controller.sh"),("@CATALOG_SHA@","catalog-tool"),("@CATALOG_ARM_SHA@","catalog-tool-armv7")):
                 shell=shell.replace(token,hashlib.sha256((src/name).read_bytes()).hexdigest())
             for line in SOURCE.splitlines():
                 if line.startswith("fetch "):
@@ -65,11 +66,12 @@ awk(){ case "$*" in *'/proc/net/tcp'*) return 1;; *) command awk "$@";; esac; }
 curl(){
   case "$*" in
     *'cdn-cgi/trace'*) [ -s "$W/aether-masque.toml" ] && printf 'warp=on\\n';;
-    *) for arg in "$@"; do case "$arg" in *Xray-linux-arm64-v8a.zip) name=xray.zip;; *aether-linux-aarch64-musl.tar.gz) name=aether.tar.gz;; *hev-socks5-tunnel-linux-arm64) name=hev;; esac; done
+    *) for arg in "$@"; do case "$arg" in *Xray-linux-arm64-v8a.zip|*Xray-linux-arm32-v7a.zip) name=xray.zip;; *aether-linux-aarch64-musl.tar.gz|*aether-linux-armv7-musl.tar.gz) name=aether.tar.gz;; *hev-socks5-tunnel-linux-arm64|*hev-socks5-tunnel-linux-arm32) name=hev;; esac; done
        cp "$FIXTURES/$name" "$W/$name";;
   esac
 }
 """
+            mocks=mocks.replace("echo aarch64","echo "+arch)
             if mode=="warp": mocks=mocks.replace("&& printf 'warp=on\\n'","&& false") + "\nsleep(){ :; }\n"
             if mode=="route": mocks=mocks.replace("*) return 0;;","*) echo '0.0.0.0/1 dev novatvtest';;")
             shell=shell.replace("export PATH","export PATH\nFIXTURES="+shlex.quote(str(files))+"\n"+mocks)
@@ -100,6 +102,7 @@ curl(){
             elif mode in ("hash","warp","route"): self.assertTrue(out.startswith("SETUP_ERROR:"),out)
 
     def test_fresh_setup(self): self.run_case("ok")
+    def test_armv7_setup(self): self.run_case("ok","armv7l")
     def test_checksum_failure(self): self.run_case("hash")
     def test_preserve_identity(self): self.run_case("existing")
     def test_busy(self): self.run_case("busy")
