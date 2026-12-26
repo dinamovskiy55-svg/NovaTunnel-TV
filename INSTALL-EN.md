@@ -40,3 +40,6 @@ On an already rooted ARM64 LG TV with Ethernet, TUN and a working root Homebrew 
 0.7.1: update in Homebrew and update components while disconnected. Settings offers quick (2 streams, 5 MB total) and full (4 streams, 20 MB total) HTTPS measurement. Speed and TUN traffic are separate; SOCKS measurements do not count as TUN traffic.
 
 0.7.2: the Homebrew IPK detects ARM64 or ARMv7 and selects matching checksum-pinned cores and helper. ARMv7 is experimental; old webOS firmware, Ethernet, TUN, root service and system utilities must be compatible. The SSH fallback remains ARM64-only. Report the exact setup error and TV model if installation fails.
+
+## 0.7.3: low-space installer
+The fixed 200 MiB requirement is replaced with architecture-specific measured peak space plus a 32 MiB reserve and 4 MiB setup margin. Archives are deleted immediately after extraction. Errors show available and required MiB; catalog downloads/output are bounded by available space. The installation partition is unchanged; old TV compatibility still requires hardware testing.
