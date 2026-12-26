@@ -78,11 +78,19 @@ refresh-worker)
   trap finish_refresh EXIT
   trap 'exit 1' INT TERM HUP
   cd "$BASE" || exit 1
+  # Bound both raw download and generated catalog while preserving 32 MiB.
   FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
   case "$FREE" in ''|*[!0-9]*) RESULT="ERROR: cannot determine catalog free space"; exit 1;; esac
-  if [ "$FREE" -lt 81920 ]; then RESULT="ERROR: catalog needs 80 MiB free (available $((FREE/1024)) MiB); WARP-only remains available"; exit 1; fi
-  curl -4fsSL --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 16777216 'https://raw.githubusercontent.com/justVisiting992/xray-Config-Collector/main/mixed_iran.txt' -o "$RUN/links.txt" || exit 1
-  "$BASE/catalog-tool" import "$RUN/links.txt" "$RUN/countries.new" || exit 1
+  if [ "$FREE" -lt 34816 ]; then RESULT="ERROR: catalog needs more free space (available $((FREE/1024)) MiB); WARP-only remains available"; exit 1; fi
+  RAW_K=$(((FREE-33792)/3))
+  [ "$RAW_K" -le 16384 ] || RAW_K=16384
+  curl -4fsSL --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize "$((RAW_K*1024))" 'https://raw.githubusercontent.com/justVisiting992/xray-Config-Collector/main/mixed_iran.txt' -o "$RUN/links.txt" || { RESULT="ERROR: list download failed or exceeds available space"; exit 1; }
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) RESULT="ERROR: cannot determine catalog free space"; exit 1;; esac
+  if [ "$FREE" -le 33792 ]; then RESULT="ERROR: not enough space to save catalog"; exit 1; fi
+  OUT_K=$((FREE-33792))
+  [ "$OUT_K" -le 32768 ] || OUT_K=32768
+  "$BASE/catalog-tool" import "$RUN/links.txt" "$RUN/countries.new" "$((OUT_K*1024))" || { RESULT="ERROR: catalog invalid or exceeds available space"; exit 1; }
   [ ! -f "$RUN/stop" ] || { RESULT=OFF; exit 0; }
   mv "$RUN/countries.new" "$BASE/countries.json" || exit 1
   RESULT=OFF
