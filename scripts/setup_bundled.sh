@@ -8,7 +8,7 @@ BASE=/var/lib/novatunnel-tv
 RUN="$BASE/run"
 FILES="xray aether hev catalog-tool controller.sh aether-masque.toml"
 die(){ REASON="$*"; exit 1; }
-early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 1; }
+early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 0; }
 # PREFLIGHT
 [ "$(id -u)" = 0 ] || early "Homebrew root service required"
 [ "$(uname -m)" = aarch64 ] || early "ARM64 required"
