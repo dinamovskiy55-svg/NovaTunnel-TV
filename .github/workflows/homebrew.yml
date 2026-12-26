@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful 0.6.2 build run ID"
+        description: "Successful 0.6.3 build run ID"
         required: true
         default: ""
 permissions:
@@ -25,8 +25,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
-      APPROVED_SHA: 'cabf47eedc0a6210ea2024f4a7709b48cec17243'
-      VERSION: '0.6.2'
+      APPROVED_SHA: 'b18f484d113b8a2002b98c05b2692ac4da818d96'
+      VERSION: '0.6.3'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -45,7 +45,7 @@ jobs:
           mkdir -p publish
           python3 scripts/icons.py
           python3 scripts/homebrew_feed.py bundle publish "$VERSION"
-          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="For existing installations: stop VPN, update IPK and press Update components. Controller and helper are bundled. First installation needs upstream cores and identity separately. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
+          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="For existing installations: stop VPN, update IPK and press Update components. Controller and helper are bundled. Multi-endpoint server checks use Cloudflare, Google and Mozilla; rescan older results. First installation needs upstream cores and identity separately. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
           cp "bundle/NovaTunnel-TV-$VERSION-install.zip" publish/
           (cd publish && sha256sum "NovaTunnel-TV-$VERSION-install.zip" > "NovaTunnel-TV-$VERSION-install.zip.sha256")
       - name: Publish UI and separate installation archive
@@ -65,7 +65,7 @@ jobs:
               fi
             done
             gh release upload homebrew icon.png apps.json --clobber
-            gh release edit homebrew --notes "NovaTunnel TV 0.6.2 Alpha. Existing installations: stop VPN, update in Homebrew and press Update components in NovaTunnel. Controller and helper are bundled. Fresh installations need the separate installer. Rooted ARM64 webOS with Ethernet required. Recovery and scans are not hardware-tested. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release edit homebrew --notes "NovaTunnel TV 0.6.3 Alpha. Existing installations: stop VPN, update in Homebrew and press Update components in NovaTunnel. Controller and helper are bundled. Fresh installations need the separate installer. Rooted ARM64 webOS with Ethernet required. Recovery and scans are not hardware-tested. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           else
             gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes offline component upgrade for existing installations; fresh installations need separate installer. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           fi
