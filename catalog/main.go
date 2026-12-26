@@ -45,13 +45,15 @@ func main(){
  if s.Err()!=nil||len(p)==0{fail()};b,e:=json.Marshal(p);if e!=nil{fail()};write(a[3],b);fmt.Println(len(p))
  case "list":
  p:=read(a[2]);m:=map[string]int{};for _,x:=range p{m[x.Country]++};keys:=[]string{};for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("%s|%d\n",k,m[k])}
+ case "health","scan-prepare","prune":
+ healthCommand(a)
  case "prepare":
  if len(a)!=6||!(a[3]=="AA"||cc.MatchString(a[3])){fail()}
  p:=read(a[2]);candidates:=[]Profile{};for _,x:=range p{if a[3]=="AA"||x.Country==a[3]{candidates=append(candidates,x)}};if len(candidates)==0{fail()}
  rand.New(rand.NewSource(time.Now().UnixNano())).Shuffle(len(candidates),func(i,j int){candidates[i],candidates[j]=candidates[j],candidates[i]})
- prev,_:=os.ReadFile(a[5]);for i,x:=range candidates{if x.ID==strings.TrimSpace(string(prev)){candidates[0],candidates[i]=candidates[i],candidates[0];break}}
+ prev,_:=os.ReadFile(a[5]);rankCandidates(candidates,readHealth(filepath.Join(filepath.Dir(a[2]),"health.tsv")),strings.TrimSpace(string(prev)),time.Now().Unix())
  if len(candidates)>6{candidates=candidates[:6]}
- for i,x:=range candidates{warp:=M{"tag":"warp","protocol":"socks","settings":M{"address":"127.0.0.1","port":1819}};cfg:=M{"inbounds":[]M{{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":M{"auth":"noauth","udp":true}}},"outbounds":[]M{x.Out,warp}};b,e:=json.Marshal(cfg);if e!=nil{fail()};base:=filepath.Join(a[4],fmt.Sprintf("candidate-%d",i));write(base+".json",b);write(base+".meta",[]byte(x.Country+" "+x.ID+"\n"))}
+ writeCandidates(candidates,a[4])
  default:fail()
  }
 }
