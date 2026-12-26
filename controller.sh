@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.4: bounded IPv4 WARP and imported exit profiles.
+# NovaTunnel TV 0.5: country selection with bounded IPv4 sessions.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -13,17 +13,36 @@ TUN=novatvtest
 [ "$(id -u)" = 0 ] || { echo "ERROR: root required"; exit 1; }
 [ -d "$BASE" ] || { echo "ERROR: install controller first"; exit 1; }
 say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state"; }
-valid_slot() { case "$1" in 00|0[1-9]|[12][0-9]|30) return 0;; *) return 1;; esac; }
+valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 catalog)
-  echo "00|WARP · автоматический регион"
-  for F in "$BASE"/profiles/[0-3][0-9].name; do
-    [ -f "$F" ] || continue
-    SLOT=${F##*/}; SLOT=${SLOT%.name}
-    valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ -s "$BASE/profiles/$SLOT.json" ] || continue
-    printf '%s|' "$SLOT"
-    head -n 1 "$F"
-  done
+  echo '00|0'
+  if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
+  exit 0 ;;
+refresh-list)
+  [ -x "$BASE/catalog-tool" ] || { echo "ERROR: catalog helper missing"; exit 0; }
+  if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
+  say REFRESHING
+  nohup /bin/sh "$SELF" refresh-worker </dev/null > "$RUN/worker.log" 2>&1 &
+  echo REFRESHING
+  exit 0 ;;
+refresh-worker)
+  [ -d "$RUN" ] || exit 1
+  printf '%s\n' "$$" > "$RUN/pid"
+  RESULT="ERROR: list download or parse failed"
+  finish_refresh() {
+    printf '%s\n' "$RESULT" > "$BASE/last-state"
+    rm -f "$RUN/links.txt" "$RUN/countries.new" "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log"
+    rmdir "$RUN" || true
+  }
+  trap finish_refresh EXIT
+  trap 'exit 1' INT TERM HUP
+  cd "$BASE" || exit 1
+  curl -4fsSL --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 16777216 'https://raw.githubusercontent.com/justVisiting992/xray-Config-Collector/main/mixed_iran.txt' -o "$RUN/links.txt" || exit 1
+  "$BASE/catalog-tool" import "$RUN/links.txt" "$RUN/countries.new" || exit 1
+  [ ! -f "$RUN/stop" ] || { RESULT=OFF; exit 0; }
+  mv "$RUN/countries.new" "$BASE/countries.json" || exit 1
+  RESULT=OFF
   exit 0 ;;
 status)
   if [ -d "$RUN" ]; then
@@ -51,7 +70,7 @@ start|start-long)
   [ "$1" != start-long ] || LEASE=1800
   SLOT="${2:-00}"
   valid_slot "$SLOT" || { echo "ERROR: invalid server slot"; exit 0; }
-  if [ "$SLOT" != 00 ] && [ ! -s "$BASE/profiles/$SLOT.json" ]; then echo "ERROR: server missing"; exit 0; fi
+  if [ "$SLOT" != 00 ] && [ ! -s "$BASE/countries.json" ]; then echo "ERROR: server missing"; exit 0; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop or inspect current session"; exit 0; fi
   say STARTING
   nohup /bin/sh "$SELF" worker "$LEASE" "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
@@ -81,7 +100,7 @@ cleanup() {
   [ -z "$P" ] || ip route del "$PEER/32" via "$GW" dev "$IFACE" || FAIL="ERROR: peer route cleanup failed"
   printf '%s\n' "$FAIL" > "$BASE/last-state"
   # Only known files created by this controller.
-  rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid"
+  rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN"/candidate-*.json "$RUN"/candidate-*.meta
   rmdir "$RUN" || true
 }
 trap cleanup EXIT
@@ -107,18 +126,14 @@ IFACE=$(printf '%s\n' "$DEFAULT" | awk '{for(i=1;i<NF;i++)if($i=="dev")print $(i
 [ -z "$(ip -4 route show exact 128.0.0.0/1)" ] || die "existing split route"
 # Explicitly check local proxy ports before any route change.
 if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "proxy port occupied"; fi
-# Only owner-installed profiles are accepted; UI sends a two-digit slot.
+# WARP-only remains a separate explicit choice.
 if [ "$SLOT" = 00 ]; then
-cat > "$BASE/chain.json" <<'JSON'
+cat > "$RUN/candidate-0.json" <<'JSON'
 {"inbounds":[{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"tag":"warp","protocol":"socks","settings":{"address":"127.0.0.1","port":1819}}]}
 JSON
 else
-  [ -s "$BASE/profiles/$SLOT.json" ] || die "server missing"
-  {
-    printf '%s' '{"inbounds":[{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":['
-    cat "$BASE/profiles/$SLOT.json"
-    printf '%s\n' ',{"tag":"warp","protocol":"socks","settings":{"address":"127.0.0.1","port":1819}}]}'
-  } > "$BASE/chain.json"
+  [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
+  "$BASE/catalog-tool" prepare "$BASE/countries.json" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" || die "no compatible servers for country"
 fi
 cat > "$BASE/hev.yml" <<'YAML'
 tunnel:
@@ -130,7 +145,6 @@ socks5:
   port: 18792
   udp: 'udp'
 YAML
-./xray run -test -c chain.json > xray.log 2>&1 || die "Xray config rejected"
 ip route add "$PEER/32" via "$GW" dev "$IFACE" || die "peer route failed"
 P=1
 ./aether --masque --peer "$PEER:500" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" > aether.log 2>&1 &
@@ -138,21 +152,41 @@ A=$!
 sleep 15
 check_stop
 kill -0 "$A" || die "Aether stopped"
-./xray run -c chain.json >> xray.log 2>&1 &
-X=$!
-sleep 2
-check_stop
-kill -0 "$X" || die "Xray stopped"
 TRACE=https://www.cloudflare.com/cdn-cgi/trace
-curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE" | grep -q '^warp=on$' || die "entry WARP proof failed"
-ENTRY=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE" | grep '^ip=' | head -n 1 | cut -d= -f2)
+ENTRY_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE") || die "entry WARP unreachable"
+printf '%s\n' "$ENTRY_DATA" | grep -q '^warp=on$' || die "entry WARP proof failed"
+ENTRY=$(printf '%s\n' "$ENTRY_DATA" | grep '^ip=' | head -n 1 | cut -d= -f2)
 [ -n "$ENTRY" ] || die "entry IP missing"
-EXIT_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 15 "$TRACE") || die "selected proxy not reachable"
-EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
-[ -n "$EXIT_IP" ] || die "selected proxy has no verified IPv4 exit"
-if [ "$SLOT" != 00 ]; then
-  [ "$EXIT_IP" != "$ENTRY" ] || die "selected proxy exit equals WARP entry"
-fi
+FOUND="" WANT="" ID=""
+for C in "$RUN"/candidate-*.json; do
+  check_stop
+  [ -s "$C" ] || continue
+  say "SELECTING $SLOT"
+  if [ "$SLOT" != 00 ]; then
+    read -r WANT ID < "${C%.json}.meta" || continue
+    valid_slot "$WANT" || continue
+  fi
+  ./xray run -test -c "$C" > xray.log 2>&1 || continue
+  ./xray run -c "$C" >> xray.log 2>&1 &
+  X=$!
+  sleep 2
+  if kill -0 "$X" 2>/dev/null; then
+    EXIT_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 "$TRACE") || EXIT_DATA=""
+    EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+    EXIT_LOC=$(printf '%s\n' "$EXIT_DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+    if [ -n "$EXIT_IP" ]; then
+      if [ "$SLOT" = 00 ]; then
+        if printf '%s\n' "$EXIT_DATA" | grep -q '^warp=on$'; then FOUND=1; break; fi
+      elif [ "$EXIT_IP" != "$ENTRY" ] && [ "$EXIT_LOC" = "$WANT" ]; then
+        FOUND=1; break
+      fi
+    fi
+  fi
+  kill "$X" 2>/dev/null || true
+  wait "$X" 2>/dev/null || true
+  X=""
+done
+[ -n "$FOUND" ] || die "no tested exit succeeded; try again"
 check_stop
 ./hev hev.yml > hev.log 2>&1 &
 H=$!
@@ -176,12 +210,13 @@ prove() {
     printf '%s\n' "$DATA" | grep -q '^warp=on$' || return 1
   else
     # A third-party exit need not report warp=on; reject unchanged entry IP.
-    [ "$PUB" != "$ENTRY" ] && [ "$PUB" = "$EXIT_IP" ] || return 1
+    [ "$PUB" != "$ENTRY" ] && [ "$PUB" = "$EXIT_IP" ] && [ "$LOC" = "$WANT" ] || return 1
   fi
   return 0
 }
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
-prove || die "global WARP proof failed"
+prove || die "global exit proof failed"
+if [ "$SLOT" != 00 ]; then printf '%s\n' "$ID" > "$BASE/preferred-$SLOT"; fi
 BEGIN=$(uptime_s)
 case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
 NEXT=$((BEGIN+30))
