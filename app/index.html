@@ -38,6 +38,7 @@ else if(raw==='CHECKING'){state.textContent='Уточняем соединени
 else if(/^DEGRADED [12] 3$/.test(raw)){state.textContent='Нестабильное соединение';subtitle.textContent='Повторная проверка · '+raw.split(' ')[1]+' из 3.';}
 else if(/^RECONNECTING [123] 3$/.test(raw)){state.textContent='Переподключение…';subtitle.textContent='Попытка '+raw.split(' ')[1]+' из 3. Возможен прямой интернет.';}
 else if(raw==='STARTING'||raw.indexOf('BUSY')===0||raw.indexOf('SELECTING ')===0){state.textContent='Подключение…';subtitle.textContent='Устанавливаем соединение.'}
+else if(raw==='RESTORING'){state.textContent='Восстанавливаем сеть…';subtitle.textContent='VPN пока не подтверждён.';}
 else if(raw==='STOP_REQUESTED'){state.textContent='Отключение…';subtitle.textContent='Восстанавливаем маршруты.'}
 else if(raw==='OFF'){state.textContent='Отключено';subtitle.textContent='Обычная сеть. Выберите страну и подключитесь.';long.disabled=!loaded;server.disabled=!loaded;catalog.disabled=false;stop.disabled=true;if(document.activeElement===document.body&&loaded)long.focus()}
 else if(raw.indexOf('ERROR:')===0){state.textContent='Ошибка';subtitle.textContent='См. сообщение справа. Нажмите «Отключить» для сброса, если сеть восстановлена.'}
