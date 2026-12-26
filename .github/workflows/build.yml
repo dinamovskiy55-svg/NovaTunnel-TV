@@ -54,3 +54,26 @@ jobs:
             dist/
             NovaTunnel-TV-0.5.2-install.zip
           if-no-files-found: error
+  prepare-release:
+    needs: package
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Prepare draft for owner review
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.5.2-alpha -D bundle
+          test -s bundle/NovaTunnel-TV-0.5.2-install.zip
+          cd bundle
+          sha256sum NovaTunnel-TV-0.5.2-install.zip > NovaTunnel-TV-0.5.2-install.zip.sha256
+          if gh release view v0.5.2-alpha >/dev/null 2>&1; then
+            echo "Release already exists; not replacing it."
+          else
+            gh release create v0.5.2-alpha NovaTunnel-TV-0.5.2-install.zip NovaTunnel-TV-0.5.2-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.5.2 Alpha" --notes "Experimental rooted LG webOS ARM64 Ethernet client. Read the included Russian or English installation guide. Fresh-device installer not yet hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch. Public relays are untrusted. No private identity bundled."
+          fi
