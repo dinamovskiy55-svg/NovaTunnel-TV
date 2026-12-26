@@ -38,3 +38,5 @@ On an already rooted ARM64 LG TV with Ethernet, TUN and a working root Homebrew 
 0.7.0: update via Homebrew and press Update components while disconnected. Tools offers a 5 MB HTTPS download measurement, TUN traffic, app shortcuts and opt-in automation on app opening. Relay favorites, manual speed sorting, seven-day scan history and failure reasons are available. No boot autostart, Wi-Fi, per-app routing, kill switch or DNS/IPv6 enforcement.
 
 0.7.1: update in Homebrew and update components while disconnected. Settings offers quick (2 streams, 5 MB total) and full (4 streams, 20 MB total) HTTPS measurement. Speed and TUN traffic are separate; SOCKS measurements do not count as TUN traffic.
+
+0.7.2: the Homebrew IPK detects ARM64 or ARMv7 and selects matching checksum-pinned cores and helper. ARMv7 is experimental; old webOS firmware, Ethernet, TUN, root service and system utilities must be compatible. The SSH fallback remains ARM64-only. Report the exact setup error and TV model if installation fails.
