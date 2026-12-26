@@ -48,8 +48,9 @@ func main(){
  case "health","scan-prepare","prune":
  healthCommand(a)
  case "prepare":
- if len(a)!=6||!(a[3]=="AA"||cc.MatchString(a[3])){fail()}
+ if (len(a)!=6&&len(a)!=7)||!(a[3]=="AA"||cc.MatchString(a[3])){fail()}
  p:=read(a[2]);candidates:=[]Profile{};for _,x:=range p{if a[3]=="AA"||x.Country==a[3]{candidates=append(candidates,x)}};if len(candidates)==0{fail()}
+ if len(a)==7 {picked,ok:=pickManual(candidates,a[3],a[6]);if !ok{fail()};writeCandidates([]Profile{picked},a[4]);return}
  rand.New(rand.NewSource(time.Now().UnixNano())).Shuffle(len(candidates),func(i,j int){candidates[i],candidates[j]=candidates[j],candidates[i]})
  prev,_:=os.ReadFile(a[5]);rankCandidates(candidates,readHealth(filepath.Join(filepath.Dir(a[2]),"health-v2.tsv")),strings.TrimSpace(string(prev)),time.Now().Unix())
  avoid,_:=os.ReadFile(filepath.Join(a[4],"avoid")); candidates=deferAvoided(candidates,strings.Fields(string(avoid)))
@@ -57,4 +58,13 @@ func main(){
  writeCandidates(candidates,a[4])
  default:fail()
  }
+}
+
+// A short public fingerprint identifies a profile only when unique in the selected country.
+var shortID=regexp.MustCompile("^[0-9a-f]{10}$")
+func pickManual(p []Profile,country,prefix string)(Profile,bool){
+ var found Profile; n:=0
+ if country=="AA"||country=="00"||!cc.MatchString(country)||len(prefix)!=10||!shortID.MatchString(prefix){return found,false}
+ for _,x:=range p{if x.Country==country&&hexID.MatchString(x.ID)&&strings.HasPrefix(x.ID,prefix){found=x;n++}}
+ return found,n==1
 }
