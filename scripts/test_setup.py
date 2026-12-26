@@ -65,13 +65,12 @@ awk(){ case "$*" in *'/proc/net/tcp'*) return 1;; *) command awk "$@";; esac; }
 curl(){
   case "$*" in
     *'cdn-cgi/trace'*) [ -s "$W/aether-masque.toml" ] && printf 'warp=on\\n';;
-    *) cp "$FIXTURES/$2" /dev/null 2>/dev/null || true
-       for arg in "$@"; do case "$arg" in *Xray-linux-arm64-v8a.zip) name=xray.zip;; *aether-linux-aarch64-musl.tar.gz) name=aether.tar.gz;; *hev-socks5-tunnel-linux-arm64) name=hev;; esac; done
+    *) for arg in "$@"; do case "$arg" in *Xray-linux-arm64-v8a.zip) name=xray.zip;; *aether-linux-aarch64-musl.tar.gz) name=aether.tar.gz;; *hev-socks5-tunnel-linux-arm64) name=hev;; esac; done
        cp "$FIXTURES/$name" "$W/$name";;
   esac
 }
 """
-            if mode=="warp": mocks=mocks.replace("&& printf 'warp=on\\\\n'","&& false") + "\nsleep(){ :; }\n"
+            if mode=="warp": mocks=mocks.replace("&& printf 'warp=on\\n'","&& false") + "\nsleep(){ :; }\n"
             if mode=="route": mocks=mocks.replace("*) return 0;;","*) echo '0.0.0.0/1 dev novatvtest';;")
             shell=shell.replace("export PATH","export PATH\nFIXTURES="+shlex.quote(str(files))+"\n"+mocks)
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=20)
