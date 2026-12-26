@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.5: country selection with bounded IPv4 sessions.
+# NovaTunnel TV 0.5.1: country selection with optional timed IPv4 test.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -67,7 +67,7 @@ stop)
   exit 0 ;;
 start|start-long)
   LEASE=120
-  [ "$1" != start-long ] || LEASE=1800
+  [ "$1" != start-long ] || LEASE=0
   SLOT="${2:-00}"
   valid_slot "$SLOT" || { echo "ERROR: invalid server slot"; exit 0; }
   if [ "$SLOT" != 00 ] && [ ! -s "$BASE/countries.json" ]; then echo "ERROR: server missing"; exit 0; fi
@@ -78,7 +78,7 @@ start|start-long)
   exit 0 ;;
 worker)
   LEASE="${2:-120}"
-  case "$LEASE" in 120|1800) ;; *) echo "ERROR: invalid lease"; exit 1;; esac
+  case "$LEASE" in 120|0) ;; *) echo "ERROR: invalid lease"; exit 1;; esac
   [ -d "$RUN" ] || exit 1
   SLOT="${3:-00}"
   valid_slot "$SLOT" || exit 1
@@ -224,8 +224,13 @@ while :; do
   check_stop
   NOW=$(uptime_s)
   case "$NOW" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
-  N=$((LEASE-NOW+BEGIN))
-  [ "$N" -gt 0 ] || break
+  ELAPSED=$((NOW-BEGIN))
+  if [ "$LEASE" = 0 ]; then
+    N="U$ELAPSED"
+  else
+    N=$((LEASE-ELAPSED))
+    [ "$N" -gt 0 ] || break
+  fi
   kill -0 "$A" && kill -0 "$X" && kill -0 "$H" || die "core exited"
   ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
   ip route get "$PEER" | grep -q "dev $IFACE" || die "peer route changed"
