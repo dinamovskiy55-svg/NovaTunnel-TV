@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.7.2: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.7.3: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -16,11 +16,11 @@ say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 version)
-  echo 0.7.2
+  echo 0.7.3
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.7.2'
+  echo 'BACKEND|0.7.3'
   echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
@@ -78,6 +78,9 @@ refresh-worker)
   trap finish_refresh EXIT
   trap 'exit 1' INT TERM HUP
   cd "$BASE" || exit 1
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) RESULT="ERROR: cannot determine catalog free space"; exit 1;; esac
+  if [ "$FREE" -lt 81920 ]; then RESULT="ERROR: catalog needs 80 MiB free (available $((FREE/1024)) MiB); WARP-only remains available"; exit 1; fi
   curl -4fsSL --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 16777216 'https://raw.githubusercontent.com/justVisiting992/xray-Config-Collector/main/mixed_iran.txt' -o "$RUN/links.txt" || exit 1
   "$BASE/catalog-tool" import "$RUN/links.txt" "$RUN/countries.new" || exit 1
   [ ! -f "$RUN/stop" ] || { RESULT=OFF; exit 0; }
