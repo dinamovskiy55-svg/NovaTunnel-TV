@@ -60,6 +60,6 @@ cp -p "$BASE/catalog-tool" "$B/catalog-tool"
 CHANGED=1
 mv "$W/catalog-tool" "$BASE/catalog-tool"
 mv "$W/controller.sh" "$BASE/controller.sh"
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.2' ] || die "Version check failed"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.3' ] || die "Version check failed"
 SUCCESS=1
 printf '%s\n' 'UPGRADE_OK'
