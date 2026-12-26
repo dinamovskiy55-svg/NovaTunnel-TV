@@ -50,10 +50,11 @@ func healthHistory(path string,now int64)map[string]History{
 }
 func fresh(h Health,now int64)bool{return h.At>0&&h.At<=now&&now-h.At<healthTTL}
 func healthRank(h Health,now int64)int{if !fresh(h,now){return 2};if h.State=="OK"{return 0};if h.State=="PARTIAL"{return 1};return 3}
-func rankCandidates(p []Profile,h map[string]Health,prev string,now int64){
+func rankCandidates(p []Profile,h map[string]Health,prev string,now int64){rankHistory(p,h,nil,prev,now)}
+func rankHistory(p []Profile,h map[string]Health,history map[string]History,prev string,now int64){
  sort.SliceStable(p,func(i,j int)bool{
   a,b:=h[p[i].ID],h[p[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now)
-  if ra!=rb{return ra<rb};if ra==0||ra==1{if a.Hits!=b.Hits{return a.Hits>b.Hits};if a.MS!=b.MS{return a.MS<b.MS}}
+  if ra!=rb{return ra<rb};if ra==0||ra==1{if a.Hits!=b.Hits{return a.Hits>b.Hits};if ra==0&&history!=nil{ha,hb:=history[p[i].ID],history[p[j].ID];sa,sb:=(ha.Good+2)*(hb.Total+3),(hb.Good+2)*(ha.Total+3);if sa!=sb{return sa>sb}};if a.MS!=b.MS{return a.MS<b.MS}}
   if (p[i].ID==prev)!=(p[j].ID==prev){return p[i].ID==prev};return false
  })
 }
@@ -89,7 +90,7 @@ func healthCommand(a []string){
  switch a[1]{
  case "health":
   if len(a)!=5{fail()}
-  rows:=subset(p,a[3]);rankCandidates(rows,h,"",now);history:=healthHistory(a[4],now)
+  rows:=subset(p,a[3]);history:=healthHistory(a[4],now);rankHistory(rows,h,history,"",now)
   ok,partial,bad,unknown:=0,0,0,0
   for _,x:=range rows{switch healthRank(h[x.ID],now){case 0:ok++;case 1:partial++;case 3:bad++;default:unknown++}}
   fmt.Printf("HEALTH|%s|%d|%d|%d|%d\n",a[3],ok,partial,bad,unknown)
