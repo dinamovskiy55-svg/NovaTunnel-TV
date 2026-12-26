@@ -14,10 +14,28 @@ for path in (pathlib.Path("controller.sh"), dist / "catalog-tool", dist / "catal
     shutil.copyfile(path, dst / path.name)
 def digest(name):
     return hashlib.sha256((dst / name).read_bytes()).hexdigest()
+sizes = json.loads((dist / "setup-sizes.json").read_text())
+def kib(n):
+    # Round each file to a 4 KiB allocation unit.
+    return ((n + 4095) // 4096) * 4
+def space_values(arch, helper):
+    s = sizes[arch]
+    base = kib((dst / "controller.sh").stat().st_size) + kib((dst / helper).stat().st_size)
+    xz, x = kib(s["xray.zip"]["archive"]), kib(s["xray.zip"]["installed"])
+    az, a = kib(s["aether.tar.gz"]["archive"]), kib(s["aether.tar.gz"]["installed"])
+    h = kib(s["hev"]["installed"])
+    peak = base + max(xz+x, x+az+a, x+a+h)
+    need = peak + 36*1024
+    print(f"{arch}: installed {(base+x+a+h)/1024:.2f} MiB; peak {peak/1024:.2f} MiB; required {((need+1023)//1024)} MiB (includes 32 MiB reserve and 4 MiB margin)")
+    return " ".join(map(str,(base,xz,x,az,a,h)))
+space64=space_values("arm64","catalog-tool")
+space32=space_values("armv7","catalog-tool-armv7")
 def pinned_script(path):
     shell = pathlib.Path(path).read_text()
     shell = shell.replace("@CONTROLLER_SHA@", digest("controller.sh")).replace("@CATALOG_SHA@", digest("catalog-tool"))
     shell = shell.replace("@CATALOG_ARM_SHA@", digest("catalog-tool-armv7"))
+    shell = shell.replace("@SPACE_ARM64@", space64).replace("@SPACE_ARMV7@", space32)
+    assert "@SPACE_ARM64@" not in shell and "@SPACE_ARMV7@" not in shell
     assert "@CATALOG_ARM_SHA@" not in shell
     assert "@CONTROLLER_SHA@" not in shell and "@CATALOG_SHA@" not in shell
     subprocess.run(["sh", "-n"], input=shell, text=True, check=True)
