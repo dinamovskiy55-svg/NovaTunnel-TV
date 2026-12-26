@@ -10,7 +10,7 @@ SRC_PATH = "/media/developer/apps/usr/palm/applications/com.novatunnel.tv/backen
 SECOND_PATH = "/media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend"
 
 class UpgradeTest(unittest.TestCase):
-    def run_case(self, mode):
+    def run_case(self, mode, arch="aarch64"):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)
             base = root / "base"
@@ -18,7 +18,7 @@ class UpgradeTest(unittest.TestCase):
             base.mkdir(mode=0o700)
             src.mkdir()
             old = b"#!/bin/sh\nprintf '%s\\n' 0.6.1\n"
-            new = b"#!/bin/sh\nprintf '%s\\n' 0.7.1\n"
+            new = b"#!/bin/sh\nprintf '%s\\n' 0.7.2\n"
             helper = b"#!/bin/sh\nexit 0\n"
             for name in ("controller.sh", "catalog-tool", "xray", "aether", "hev"):
                 p = base/name
@@ -28,9 +28,10 @@ class UpgradeTest(unittest.TestCase):
             (base/"countries.json").write_text("existing catalog")
             (src/"controller.sh").write_bytes(old if mode=="rollback" else new)
             (src/"catalog-tool").write_bytes(helper)
+            (src/"catalog-tool-armv7").write_bytes(helper)
             shell = SOURCE.replace("BASE=/var/lib/novatunnel-tv", "BASE="+str(base))
             shell = shell.replace(SRC_PATH,str(src)).replace(SECOND_PATH,str(root/"missing"))
-            for token,name in (("@CONTROLLER_SHA@","controller.sh"),("@CATALOG_SHA@","catalog-tool")):
+            for token,name in (("@CONTROLLER_SHA@","controller.sh"),("@CATALOG_SHA@","catalog-tool"),("@CATALOG_ARM_SHA@","catalog-tool-armv7")):
                 shell = shell.replace(token,hashlib.sha256((src/name).read_bytes()).hexdigest())
             if mode=="corrupt":
                 (src/"catalog-tool").write_bytes(b"corrupt")
@@ -42,6 +43,7 @@ uname(){ echo aarch64; }
 stat(){ echo 0:700; }
 ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
 """
+            mocks=mocks.replace("echo aarch64","echo "+arch)
             if mode=="route":
                 mocks=mocks.replace("return 0; }","echo '0.0.0.0/1 dev novatvtest'; return 0; }")
             shell=shell.replace("export PATH","export PATH\n"+mocks)
@@ -53,6 +55,7 @@ ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
             self.assertEqual((base/"countries.json").read_text(),"existing catalog")
             self.assertEqual((base/"run").exists(),mode=="busy")
     def test_success(self): self.run_case("ok")
+    def test_armv7(self): self.run_case("ok","armv7l")
     def test_integrity(self): self.run_case("corrupt")
     def test_active_session(self): self.run_case("busy")
     def test_existing_route(self): self.run_case("route")
