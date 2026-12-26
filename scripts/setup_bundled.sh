@@ -64,9 +64,27 @@ for route in 0.0.0.0/1 128.0.0.0/1 162.159.198.2/32; do
   [ -z "$R" ] || die "Existing VPN route"
 done
 if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "Local VPN proxy port occupied"; fi
-FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
-case "$FREE" in ''|*[!0-9]*) die "Cannot determine free space";; esac
-[ "$FREE" -ge 204800 ] || die "At least 200 MB free space required"
+# Sizes derived from the exact checksum-verified release archives at build time.
+# Reserve 32 MiB for the filesystem plus a 4 MiB setup/metadata margin.
+case "$ARCH" in
+  arm64) set -- @SPACE_ARM64@;;
+  armv7) set -- @SPACE_ARMV7@;;
+  *) die "Unsupported CPU: $(uname -m)";;
+esac
+[ "$#" = 6 ] || die "Missing installation size table"
+for n in "$@"; do case "$n" in ''|*[!0-9]*) die "Invalid installation size table";; esac; done
+HELPER_K=$1; XZIP_K=$2; X_K=$3; AZIP_K=$4; A_K=$5; H_K=$6
+RESERVE=36864
+require_space(){
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) die "Cannot determine free space";; esac
+  [ "$FREE" -ge "$1" ] || die "Free space: $((FREE/1024)) MiB; need $((($1+1023)/1024)) MiB ($2)"
+}
+P1=$((HELPER_K+XZIP_K+X_K))
+P2=$((HELPER_K+X_K+AZIP_K+A_K))
+P3=$((HELPER_K+X_K+A_K+H_K))
+PEAK=$P1; [ "$P2" -le "$PEAK" ] || PEAK=$P2; [ "$P3" -le "$PEAK" ] || PEAK=$P3
+require_space "$((PEAK+RESERVE))" setup
 SRC=""
 for d in /media/developer/apps/usr/palm/applications/com.novatunnel.tv/backend /media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend; do
   if [ -f "$d/controller.sh" ] && [ -f "$d/$HELPER" ]; then SRC="$d"; break; fi
@@ -80,28 +98,33 @@ for f in controller.sh catalog-tool; do
 sh -n "$W/controller.sh" || die "Controller syntax failed"
 fetch(){
   check_stop
-  curl -4fsSL --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize 104857600 "$1" -o "$W/$2" || die "Download failed: $2"
+  curl -4fsSL --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize "$(($4*1024))" "$1" -o "$W/$2" || die "Download failed: $2"
   printf '%s  %s\n' "$3" "$W/$2" | sha256sum -c - >/dev/null || die "Checksum mismatch: $2"
 }
 say XRAY
+require_space "$((XZIP_K+X_K+RESERVE))" Xray
 if [ "$ARCH" = armv7 ]; then
-fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm32-v7a.zip' xray.zip 2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b
+fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm32-v7a.zip' xray.zip 2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b "$XZIP_K"
 else
-fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm64-v8a.zip' xray.zip 1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d
+fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm64-v8a.zip' xray.zip 1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d "$XZIP_K"
 fi
 unzip -o "$W/xray.zip" xray -d "$W" >/dev/null || die "Xray extraction failed"
+rm -f "$W/xray.zip"
+require_space "$((AZIP_K+A_K+RESERVE))" Aether
 say AETHER
 if [ "$ARCH" = armv7 ]; then
-fetch 'https://github.com/patterniha/Aether/releases/download/v2.5.4/aether-linux-armv7-musl.tar.gz' aether.tar.gz 696222e87da45cbfaf77049e2320f7a03a1ef0b50dd9ed5d4ef8c019ee526474
+fetch 'https://github.com/patterniha/Aether/releases/download/v2.5.4/aether-linux-armv7-musl.tar.gz' aether.tar.gz 696222e87da45cbfaf77049e2320f7a03a1ef0b50dd9ed5d4ef8c019ee526474 "$AZIP_K"
 else
-fetch 'https://github.com/patterniha/Aether/releases/download/v2.5.4/aether-linux-aarch64-musl.tar.gz' aether.tar.gz be6e8499dcf649f53120cb979efcdcb4712e859d17b037809e89b8c7d3e0215e
+fetch 'https://github.com/patterniha/Aether/releases/download/v2.5.4/aether-linux-aarch64-musl.tar.gz' aether.tar.gz be6e8499dcf649f53120cb979efcdcb4712e859d17b037809e89b8c7d3e0215e "$AZIP_K"
 fi
 tar -xzf "$W/aether.tar.gz" -C "$W" aether || die "Aether extraction failed"
+rm -f "$W/aether.tar.gz"
+require_space "$((H_K+RESERVE))" Hev
 say HEV
 if [ "$ARCH" = armv7 ]; then
-fetch 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel-linux-arm32' hev 0eef9931bc319dc91e68ce31e30f3be465805a40f1b324ac1deabc22e021f618
+fetch 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel-linux-arm32' hev 0eef9931bc319dc91e68ce31e30f3be465805a40f1b324ac1deabc22e021f618 "$H_K"
 else
-fetch 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel-linux-arm64' hev 06d08f6f9f14a7531b929a80db46e7157c7fbf71ea633bee7c6e2592b0af69ca
+fetch 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel-linux-arm64' hev 06d08f6f9f14a7531b929a80db46e7157c7fbf71ea633bee7c6e2592b0af69ca "$H_K"
 fi
 chmod 700 "$W/xray" "$W/aether" "$W/hev"
 "$W/xray" version >/dev/null 2>&1 || die "Xray incompatible"
@@ -110,6 +133,7 @@ chmod 700 "$W/xray" "$W/aether" "$W/hev"
 printf '[]\n' > "$W/empty.json"
 "$W/catalog-tool" list "$W/empty.json" >/dev/null || die "Catalog helper incompatible"
 check_stop
+require_space "$RESERVE" WARP
 say WARP
 cd "$W"
 "$W/aether" --masque --peer 162.159.198.2:500 --tls-verify --bind 127.0.0.1:1819 --masque-config "$W/aether-masque.toml" >"$W/registration.log" 2>&1 &
@@ -125,11 +149,12 @@ kill "$A" 2>/dev/null || true; wait "$A" 2>/dev/null || true; A=""
 [ "$OK" = 1 ] && [ -s "$W/aether-masque.toml" ] || die "WARP registration could not be verified"
 chmod 600 "$W/aether-masque.toml"
 check_stop
+require_space 32768 finish
 say FINISH
 for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installation changed concurrently"; done
 COMMITTING=1
 # Publish controller last: the UI cannot see an installed controller too early.
 for f in xray aether hev catalog-tool aether-masque.toml controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.2' ] || die "Controller version mismatch"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.3' ] || die "Controller version mismatch"
 printf '%s\n' OFF > "$BASE/last-state"
 SUCCESS=1
