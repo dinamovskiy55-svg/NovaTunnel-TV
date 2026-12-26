@@ -1,0 +1,23 @@
+# NovaTunnel TV — 0.5.2 Alpha installation
+
+Experimental client for an already rooted ARM64 LG webOS TV with Ethernet, /dev/net/tun and a functioning root Homebrew Channel service. Earlier components were tested on LG C5 only. Never overwrite system partitions. IPv6, local DNS and more-specific routes may bypass the tunnel; no kill switch. Public VLESS relays are untrusted. Do not use for sensitive traffic.
+
+## Install
+1. Download NovaTunnel-TV-0.5.2-install.zip from Releases and extract on a trusted phone/computer. Verify SHA256SUMS with sha256sum -c SHA256SUMS.
+2. Stop any previous NovaTunnel session, confirm OFF, and close its UI. Do not start it during installation.
+3. In the extracted directory, run: ssh root@TV_IP 'umask 077; mkdir -p /tmp/nova-install' and scp -O ./* root@TV_IP:/tmp/nova-install/ (replace TV_IP with your own TV address).
+4. Connect via ssh root@TV_IP. Use SSH keys rather than a default password; never expose SSH to the Internet.
+5. Run cd /tmp/nova-install && sh install.sh --check. If preflight succeeds, run sh install.sh --install.
+6. Once the installation service reports state installed, press Ctrl+C. Open the app; the public catalog loads automatically when missing. Start with the two-minute WARP test.
+7. For updates repeat with the new package while stopped. No in-app privileged self-update.
+
+The script downloads pinned Xray, Aether and Hev binaries from upstream HTTPS releases and checks SHA256. It creates a private per-device WARP identity if missing, preserves existing identity and catalog, and backs up prior executables. Allow at least 200 MB free space. Do not share aether-masque.toml or logs containing credentials. A fresh-TV install is not yet hardware-tested; if any check fails stop and report the sanitized error. If network routes fail to restore, stop the VPN and reboot if needed.
+
+## Upstream projects
+- WayOut: https://github.com/justVisiting992/WayOut (design inspiration / Android project)
+- Xray: https://github.com/XTLS/Xray-core
+- Aether: https://github.com/patterniha/Aether
+- Hev: https://github.com/heiher/hev-socks5-tunnel
+- Public catalog: https://github.com/justVisiting992/xray-Config-Collector
+
+The package does not redistribute those upstream executable binaries or anyone's private WARP identity. Their respective licenses apply.
