@@ -10,13 +10,15 @@ app = pathlib.Path("app")
 dist = pathlib.Path("dist")
 dst = app / "backend"
 dst.mkdir(exist_ok=True)
-for path in (pathlib.Path("controller.sh"), dist / "catalog-tool"):
+for path in (pathlib.Path("controller.sh"), dist / "catalog-tool", dist / "catalog-tool-armv7"):
     shutil.copyfile(path, dst / path.name)
 def digest(name):
     return hashlib.sha256((dst / name).read_bytes()).hexdigest()
 def pinned_script(path):
     shell = pathlib.Path(path).read_text()
     shell = shell.replace("@CONTROLLER_SHA@", digest("controller.sh")).replace("@CATALOG_SHA@", digest("catalog-tool"))
+    shell = shell.replace("@CATALOG_ARM_SHA@", digest("catalog-tool-armv7"))
+    assert "@CATALOG_ARM_SHA@" not in shell
     assert "@CONTROLLER_SHA@" not in shell and "@CATALOG_SHA@" not in shell
     subprocess.run(["sh", "-n"], input=shell, text=True, check=True)
     return shell
