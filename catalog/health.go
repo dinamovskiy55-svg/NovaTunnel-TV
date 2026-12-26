@@ -1,0 +1,90 @@
+package main
+
+import (
+ "bufio"
+ "encoding/json"
+ "fmt"
+ "os"
+ "path/filepath"
+ "regexp"
+ "sort"
+ "strconv"
+ "strings"
+ "time"
+)
+
+const healthTTL int64 = 86400
+const scanBatch = 20
+var hexID = regexp.MustCompile("^[0-9a-f]{64}$")
+type Health struct { State string; MS int; At int64 }
+func readHealth(path string) map[string]Health {
+ m:=map[string]Health{}
+ f,e:=os.Open(path);if e!=nil{return m};defer f.Close()
+ st,e:=f.Stat();if e!=nil||st.Size()>32*1024*1024{return m}
+ s:=bufio.NewScanner(f)
+ for s.Scan(){
+  v:=strings.Fields(s.Text());if len(v)!=4||!hexID.MatchString(v[0]){continue}
+  ms,e1:=strconv.Atoi(v[2]);at,e2:=strconv.ParseInt(v[3],10,64)
+  if e1!=nil||e2!=nil||at<=0{continue}
+  if v[1]=="OK"&&ms>=1&&ms<=30000||v[1]=="FAIL"&&ms==0{m[v[0]]=Health{v[1],ms,at}}
+ }
+ return m
+}
+func fresh(h Health,now int64)bool{return h.At>0&&h.At<=now&&now-h.At<healthTTL}
+func healthRank(h Health,now int64)int{if !fresh(h,now){return 1};if h.State=="OK"{return 0};return 2}
+func rankCandidates(p []Profile,h map[string]Health,prev string,now int64){
+ sort.SliceStable(p,func(i,j int)bool{
+  a,b:=h[p[i].ID],h[p[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now)
+  if ra!=rb{return ra<rb};if ra==0&&a.MS!=b.MS{return a.MS<b.MS}
+  if (p[i].ID==prev)!=(p[j].ID==prev){return p[i].ID==prev};return false
+ })
+}
+func writeCandidates(p []Profile,dir string){
+ for i,x:=range p{
+  if !hexID.MatchString(x.ID)||!cc.MatchString(x.Country){fail()}
+  warp:=M{"tag":"warp","protocol":"socks","settings":M{"address":"127.0.0.1","port":1819}}
+  cfg:=M{"inbounds":[]M{{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":M{"auth":"noauth","udp":true}}},"outbounds":[]M{x.Out,warp}}
+  b,e:=json.Marshal(cfg);if e!=nil{fail()}
+  base:=filepath.Join(dir,fmt.Sprintf("candidate-%05d",i));write(base+".json",b);write(base+".meta",[]byte(x.Country+" "+x.ID+"\n"))
+ }
+}
+func subset(p []Profile,country string)[]Profile{
+ out:=[]Profile{};for _,x:=range p{if x.Country==country{out=append(out,x)}};return out
+}
+func pruneFailed(p []Profile,h map[string]Health,country string,now int64) ([]Profile,int){
+ out:=[]Profile{};n:=0
+ for _,x:=range p{v:=h[x.ID];if x.Country==country&&fresh(v,now)&&v.State=="FAIL"{n++;continue};out=append(out,x)}
+ return out,n
+}
+func scanCandidates(p []Profile,h map[string]Health,now int64)[]Profile{
+ sort.SliceStable(p,func(i,j int)bool{
+  a,b:=h[p[i].ID],h[p[j].ID]
+  // Untested and expired first, then oldest measurements.
+  if fresh(a,now)!=fresh(b,now){return !fresh(a,now)}
+  return a.At<b.At
+ })
+ if len(p)>scanBatch{return p[:scanBatch]};return p
+}
+func healthCommand(a []string){
+ if len(a)<5||!cc.MatchString(a[3])||a[3]=="AA"{fail()}
+ p:=read(a[2]);h:=readHealth(a[4]);now:=time.Now().Unix()
+ switch a[1]{
+ case "health":
+  if len(a)!=5{fail()}
+  rows:=subset(p,a[3]);rankCandidates(rows,h,"",now)
+  ok,bad,unknown:=0,0,0
+  for _,x:=range rows{switch healthRank(h[x.ID],now){case 0:ok++;case 2:bad++;default:unknown++}}
+  fmt.Printf("HEALTH|%s|%d|%d|%d\n",a[3],ok,bad,unknown)
+  // Limit UI output; summary includes every profile.
+  for i,x:=range rows{if i>=200{break};if !hexID.MatchString(x.ID){continue};v:=h[x.ID];state,ms:="NEW",0;if fresh(v,now){state,ms=v.State,v.MS};fmt.Printf("ROW|%s|%s|%d\n",x.ID[:10],state,ms)}
+ case "scan-prepare":
+  if len(a)!=6{fail()};rows:=scanCandidates(subset(p,a[3]),h,now);if len(rows)==0{fail()};writeCandidates(rows,a[5]);fmt.Println(len(rows))
+ case "prune":
+  if len(a)!=6{fail()};out,n:=pruneFailed(p,h,a[3],now)
+  if n==0{fmt.Println(0);return}
+  // Keep the catalogue usable even if every profile failed.
+  if len(out)==0{fail()}
+  b,e:=json.Marshal(out);if e!=nil{fail()};write(a[5],b);fmt.Println(n)
+ default:fail()
+ }
+}
