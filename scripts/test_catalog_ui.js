@@ -14,11 +14,14 @@ function scenario(initial,status='OFF',result='OFF'){
  else if(action==='status')out=phase;
  else if(action==='refresh-list'){out='REFRESHING';phase=result;if(result==='OFF')listing='00|0\nUA|5\nRU|4';}
  else if(action==='start-long 00'){out='STARTING';phase='ON_IPV4 U32 DE FRA 104.28.1.1 00';}
+ else if(action==='health UA'){out='HEALTH|UA|1|1|1\nROW|0123456789|OK|120\nROW|012345678a|NEW|0\nROW|012345678b|FAIL|0';}
+ else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
+ else if(action==='prune UA'){out='PRUNED 1';phase='OFF';}
  else if(action==='stop'){out='STOP_REQUESTED';phase='OFF';}
  else throw Error(action);
  queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:out})));
  }}
- const ctx={document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(){return null},setItem(){}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
+ const ctx={document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(){}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
  drain();
@@ -29,4 +32,5 @@ s=scenario('00|0\nUA|5');assert.deepEqual(s.calls,['catalog','status']);s.click(
 s=scenario('00|0','ON_IPV4 U32 DE FRA 104.28.1.1 00');assert.deepEqual(s.calls,['catalog','status']);s.click();assert.ok(!s.calls.includes('refresh-list'));
 s=scenario('00|0','OFF','ERROR: list download or parse failed');s.step();s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.equal(s.elements.state.textContent,'Ошибка');
 s=scenario('00|0\nUA|5');s.connect();assert.ok(s.calls.includes('start-long 00'));s.step();assert.equal(s.elements.state.textContent,'Подключено');assert.equal(s.elements.detail.textContent,'');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');assert.equal(s.elements.long.disabled,false);
-console.log('Catalog and simplified connection controls passed');
+s=scenario('00|0\nHEALTH|1\nUA|3');assert.equal(s.elements.manage.disabled,false);s.elements.manage.onclick();s.step();assert.match(s.elements.healthSummary.textContent,/Рабочие: 1/);s.elements.scan.onclick();s.step();assert.ok(s.calls.includes('scan UA'));s.elements.prune.onclick();assert.ok(!s.calls.includes('prune UA'));s.elements.prune.onclick();s.step();assert.ok(s.calls.includes('prune UA'));
+console.log('Catalog, connection controls and health management passed');
