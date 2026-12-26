@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.7.1: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.7.2: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -16,11 +16,11 @@ say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 version)
-  echo 0.7.1
+  echo 0.7.2
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.7.1'
+  echo 'BACKEND|0.7.2'
   echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
@@ -280,7 +280,7 @@ check_stop() { [ ! -f "$RUN/stop" ] || exit 0; }
 cd "$BASE" || die "controller directory unavailable"
 for f in xray aether hev; do [ -x "$BASE/$f" ] || die "$f missing"; done
 [ -s "$BASE/aether-masque.toml" ] || die "MASQUE identity missing"
-[ "$(uname -m)" = aarch64 ] || die "unsupported architecture"
+case "$(uname -m)" in aarch64|armv7l|armv7) ;; *) die "unsupported architecture";; esac
 [ -c /dev/net/tun ] || die "TUN missing"
 [ -x /usr/bin/nohup ] || die "nohup missing"
 if ip link show "$TUN" >/dev/null 2>&1; then die "test TUN already exists"; fi
