@@ -10,3 +10,6 @@ Install the matching IPK, controller.sh and ARM64 catalog-tool from the same CI 
 
 ## Limits
 IPv6, local DNS and more-specific routes can bypass the tunnel; no kill switch or automatic reconnect. Normal sessions have no time limit and run independently of the UI until manual stop, detected failure, process termination or reboot. The two-minute test remains available. Health checks run every 30 seconds; ordinary routes are restored on normal cleanup. No fail-closed guarantee. Hard crashes may require a reboot or manual route inspection. No autostart. This release needs real-hardware testing. Country availability, public source integrity beyond HTTPS, and third-party operators are not certified. Catalog downloads occur on first launch without a cache, or on explicit refresh. A failed download is not retried in a loop.
+
+## Installation for testers
+Read [Russian guide](INSTALL-RU.md) or [English guide](INSTALL-EN.md). The CI installation ZIP includes a preflight check, an installer, and checksums. The installer fetches pinned upstream binaries and registers a local WARP identity only when missing. A fresh-device install has not yet been verified on hardware. Review the draft release before publishing. See [Releases](https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases).
