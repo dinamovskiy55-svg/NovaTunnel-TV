@@ -15,7 +15,7 @@ TUN=novatvtest
 say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state"; }
 case "${1:-status}" in
 status)
-  if [ -f "$RUN/state" ]; then cat "$RUN/state"; elif [ -f "$BASE/last-state" ]; then cat "$BASE/last-state"; else echo "OFF"; fi
+  if [ -f "$RUN/stop" ]; then echo "STOP_REQUESTED"; elif [ -f "$RUN/state" ]; then cat "$RUN/state"; elif [ -f "$BASE/last-state" ]; then cat "$BASE/last-state"; else echo "OFF"; fi
   exit 0 ;;
 stop)
   if [ -d "$RUN" ]; then touch "$RUN/stop"; echo "STOP_REQUESTED"; else echo "OFF"; fi
@@ -69,7 +69,7 @@ IFACE=$(printf '%s\n' "$DEFAULT" | awk '{for(i=1;i<NF;i++)if($i=="dev")print $(i
 [ -z "$(ip -4 route show exact 0.0.0.0/1)" ] || die "existing split route"
 [ -z "$(ip -4 route show exact 128.0.0.0/1)" ] || die "existing split route"
 # Explicitly check local proxy ports before any route change.
-if awk 'NR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "proxy port occupied"; fi
+if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "proxy port occupied"; fi
 cat > "$BASE/chain.json" <<'JSON'
 {"inbounds":[{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"protocol":"socks","settings":{"address":"127.0.0.1","port":1819}}]}
 JSON
