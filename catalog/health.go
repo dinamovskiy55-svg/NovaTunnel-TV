@@ -17,20 +17,21 @@ const healthTTL int64 = 86400
 const scanBatch = 20
 var hexID = regexp.MustCompile("^[0-9a-f]{64}$")
 type Health struct { State string; MS int; At int64; Hits int; Tries int }
-func readHealth(path string) map[string]Health {
- m:=map[string]Health{}
- f,e:=os.Open(path);if e!=nil{return m};defer f.Close()
- st,e:=f.Stat();if e!=nil||st.Size()>32*1024*1024{return m}
+func readHealth(path string) map[string]Health {m,_:=readHealthWithReasons(path);return m}
+func readHealthWithReasons(path string) (map[string]Health,map[string]string) {
+ m:=map[string]Health{};reasons:=map[string]string{}
+ f,e:=os.Open(path);if e!=nil{return m,reasons};defer f.Close()
+ st,e:=f.Stat();if e!=nil||st.Size()>32*1024*1024{return m,reasons}
  s:=bufio.NewScanner(f)
  for s.Scan(){
-  v:=strings.Fields(s.Text());if len(v)!=6||!hexID.MatchString(v[0]){continue}
+  v:=strings.Fields(s.Text());if (len(v)!=6&&len(v)!=7)||!hexID.MatchString(v[0]){continue}
   ms,e1:=strconv.Atoi(v[2]);at,e2:=strconv.ParseInt(v[3],10,64)
   if e1!=nil||e2!=nil||at<=0{continue}
   hits,e3:=strconv.Atoi(v[4]);tries,e4:=strconv.Atoi(v[5])
   if e3!=nil||e4!=nil||hits<0||tries<0||tries>6||hits>tries||ms<0||ms>30000||(hits==0)!=(ms==0){continue}
-  if v[1]=="OK"&&hits>=4&&tries==6||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{m[v[0]]=Health{v[1],ms,at,hits,tries}}
+  if v[1]=="OK"&&hits>=4&&tries==6||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{m[v[0]]=Health{v[1],ms,at,hits,tries};delete(reasons,v[0]);if len(v)==7&&allowed(v[6],"OK","NO_RESPONSE","LOCAL","GEO","REFERENCE","ENDPOINT"){reasons[v[0]]=v[6]}}
  }
- return m
+ return m,reasons
 }
 // Historical counts refer to scan rounds, not continuous uptime. Last 7 days.
 type History struct { Good, Total int }
@@ -39,7 +40,7 @@ func healthHistory(path string,now int64)map[string]History{
  f,e:=os.Open(path);if e!=nil{return out};defer f.Close()
  st,e:=f.Stat();if e!=nil||st.Size()>32*1024*1024{return out}
  s:=bufio.NewScanner(f)
- for s.Scan(){v:=strings.Fields(s.Text());if len(v)!=6||!hexID.MatchString(v[0]){continue}
+ for s.Scan(){v:=strings.Fields(s.Text());if (len(v)!=6&&len(v)!=7)||!hexID.MatchString(v[0]){continue}
  at,e1:=strconv.ParseInt(v[3],10,64);hits,e2:=strconv.Atoi(v[4]);tries,e3:=strconv.Atoi(v[5])
  if e1!=nil||e2!=nil||e3!=nil||at<=0||at>now||now-at>604800||tries!=6||hits<0||hits>tries{continue}
  if v[1]!="OK"&&v[1]!="PARTIAL"&&v[1]!="FAIL"{continue}
@@ -84,7 +85,7 @@ func scanCandidates(p []Profile,h map[string]Health,now int64)[]Profile{
 }
 func healthCommand(a []string){
  if len(a)<5||!cc.MatchString(a[3])||a[3]=="AA"{fail()}
- p:=read(a[2]);h:=readHealth(a[4]);now:=time.Now().Unix()
+ p:=read(a[2]);h,reasons:=readHealthWithReasons(a[4]);now:=time.Now().Unix()
  switch a[1]{
  case "health":
   if len(a)!=5{fail()}
@@ -93,7 +94,7 @@ func healthCommand(a []string){
   for _,x:=range rows{switch healthRank(h[x.ID],now){case 0:ok++;case 1:partial++;case 3:bad++;default:unknown++}}
   fmt.Printf("HEALTH|%s|%d|%d|%d|%d\n",a[3],ok,partial,bad,unknown)
   // Limit UI output; summary includes every profile.
-  for i,x:=range rows{if i>=200{break};if !hexID.MatchString(x.ID){continue};v:=h[x.ID];state,ms,hits,tries:="NEW",0,0,0;if fresh(v,now){state,ms,hits,tries=v.State,v.MS,v.Hits,v.Tries};hist:=history[x.ID];fmt.Printf("ROW|%s|%s|%d|%d|%d|%d|%d\n",x.ID[:10],state,ms,hits,tries,hist.Good,hist.Total)}
+  for i,x:=range rows{if i>=200{break};if !hexID.MatchString(x.ID){continue};v:=h[x.ID];state,ms,hits,tries:="NEW",0,0,0;if fresh(v,now){state,ms,hits,tries=v.State,v.MS,v.Hits,v.Tries};hist:=history[x.ID];reason:="-";if fresh(v,now)&&reasons[x.ID]!=""{reason=reasons[x.ID]};fmt.Printf("ROW|%s|%s|%d|%d|%d|%d|%d|%s\n",x.ID[:10],state,ms,hits,tries,hist.Good,hist.Total,reason)}
  case "scan-prepare":
   if len(a)!=6{fail()};rows:=scanCandidates(subset(p,a[3]),h,now);if len(rows)==0{fail()};writeCandidates(rows,a[5]);fmt.Println(len(rows))
  case "prune":
