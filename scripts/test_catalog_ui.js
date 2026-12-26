@@ -3,14 +3,15 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const html=fs.readFileSync('app/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
-function scenario(initial,status='OFF',result='OFF'){
+function scenario(initial,status='OFF',result='OFF',legacy=false){
  const elements={},calls=[],queue=[];let tick,phase=status,listing=initial;
  function element(){return {disabled:false,hidden:true,textContent:'',value:'',focus(){},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(){},setAttribute(){}}}
  const doc={getElementById(id){return elements[id]||(elements[id]=element())},addEventListener(){},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
- const action=JSON.parse(payload).command.split('controller.sh ')[1];calls.push(action);
+ const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
- if(action==='catalog')out=listing;
+ if(action==='catalog')out=listing+(legacy?'':'\nBACKEND|0.6.2');
+ else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
  else if(action==='status')out=phase;
  else if(action==='refresh-list'){out='REFRESHING';phase=result;if(result==='OFF')listing='00|0\nUA|5\nRU|4';}
  else if(action==='start-long 00'){out='STARTING';phase='ON_IPV4 U32 DE FRA 104.28.1.1 00';}
@@ -34,4 +35,6 @@ s=scenario('00|0','OFF','ERROR: list download or parse failed');s.step();s.step(
 s=scenario('00|0\nUA|5');s.connect();assert.ok(s.calls.includes('start-long 00'));s.step();assert.equal(s.elements.state.textContent,'Подключено');assert.equal(s.elements.detail.textContent,'');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');assert.equal(s.elements.long.disabled,false);
 s=scenario('00|0\nHEALTH|1\nUA|3');assert.equal(s.elements.manage.disabled,false);s.elements.manage.onclick();s.step();assert.match(s.elements.healthSummary.textContent,/Рабочие: 1/);s.elements.scan.onclick();s.step();assert.ok(s.calls.includes('scan UA'));assert.equal(s.elements.prune.disabled,true);s.step();assert.equal(s.elements.prune.disabled,false);s.elements.prune.onclick();assert.ok(!s.calls.includes('prune UA'));s.elements.prune.onclick();s.step();assert.ok(s.calls.includes('prune UA'));
 s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00');s.setPhase('DEGRADED 1 3');s.step();assert.equal(s.elements.state.textContent,'Нестабильное соединение');assert.equal(s.elements.publicIP.textContent,'—');assert.equal(s.elements.stop.disabled,false);s.setPhase('RECONNECTING 2 3');s.step();assert.equal(s.elements.state.textContent,'Переподключение…');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');
-console.log('Catalog, connection controls, health management and recovery states passed');
+s=scenario('00|0\nUA|5','OFF','OFF',true);assert.equal(s.elements.long.disabled,true);assert.equal(s.elements.upgrade.disabled,false);s.elements.upgrade.onclick();s.step();assert.ok(s.calls.includes('upgrade-bundled'));assert.equal(s.elements.long.disabled,false);assert.equal(s.elements.upgrade.hidden,true);assert.match(s.elements.upgradeNote.textContent,/Компоненты обновлены/);
+s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00','OFF',true);assert.equal(s.elements.upgrade.disabled,true);
+console.log('Catalog, connection, health, recovery and bundled upgrade UI passed');
