@@ -169,6 +169,7 @@ worker)
 esac
 A="" X="" H="" P="" R1="" R2=""
 FAIL="OFF"
+ACTION="$1"
 SUPERVISED=0
 [ "${4:-}" != supervised ] || SUPERVISED=1
 remove_route() {
@@ -179,6 +180,7 @@ remove_route() {
 }
 cleanup() {
   trap - EXIT INT TERM HUP
+  if [ "$ACTION" != scan-worker ]; then say RESTORING; fi
   [ -z "$R1" ] || remove_route 0.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
   [ -z "$R2" ] || remove_route 128.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
   for PID in "$H" "$X" "$A"; do
@@ -312,6 +314,7 @@ socks5:
   port: 18792
   udp: 'udp'
 YAML
+check_stop
 ip route add "$PEER/32" via "$GW" dev "$IFACE" || die "peer route failed"
 P=1
 ./aether --masque --peer "$PEER:500" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" > aether.log 2>&1 &
