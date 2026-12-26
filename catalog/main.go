@@ -39,10 +39,10 @@ func main(){
  if len(os.Args)<3{fail()};a:=os.Args
  switch a[1]{
  case "import":
- if len(a)!=4{fail()};f,e:=os.Open(a[2]);if e!=nil{fail()};defer f.Close();st,e:=f.Stat();if e!=nil||st.Size()>16*1024*1024{fail()}
+ if len(a)!=4&&len(a)!=5{fail()};maxBytes:=32*1024*1024;if len(a)==5{v,e:=strconv.Atoi(a[4]);if e!=nil||v<1||v>maxBytes{fail()};maxBytes=v};f,e:=os.Open(a[2]);if e!=nil{fail()};defer f.Close();st,e:=f.Stat();if e!=nil||st.Size()>16*1024*1024{fail()}
  s:=bufio.NewScanner(f);s.Buffer(make([]byte,4096),65536);seen:=map[string]bool{};p:=[]Profile{}
  for s.Scan(){if x,ok:=parse(s.Text());ok&&!seen[x.ID]{seen[x.ID]=true;p=append(p,x);if len(p)>=20000{break}}}
- if s.Err()!=nil||len(p)==0{fail()};b,e:=json.Marshal(p);if e!=nil{fail()};write(a[3],b);fmt.Println(len(p))
+ if s.Err()!=nil||len(p)==0{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>maxBytes{fail()};write(a[3],b);fmt.Println(len(p))
  case "list":
  p:=read(a[2]);m:=map[string]int{};for _,x:=range p{m[x.Country]++};keys:=[]string{};for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("%s|%d\n",k,m[k])}
  case "health","scan-prepare","prune":
