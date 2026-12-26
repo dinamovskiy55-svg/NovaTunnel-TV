@@ -1,0 +1,109 @@
+#!/bin/sh
+# Fixed, checksum-pinned first installation. Invoked only by an explicit UI action.
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+BASE=/var/lib/novatunnel-tv
+RUN="$BASE/run"
+FILES="xray aether hev catalog-tool controller.sh aether-masque.toml"
+die(){ REASON="$*"; exit 1; }
+early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 1; }
+[ "$(id -u)" = 0 ] || early "Homebrew root service required"
+[ "$(uname -m)" = aarch64 ] || early "ARM64 required"
+[ -c /dev/net/tun ] || early "TUN device missing"
+for cmd in ip curl sha256sum tar unzip nohup mktemp awk stat df; do command -v "$cmd" >/dev/null || early "Missing tool: $cmd"; done
+[ ! -L "$BASE" ] || early "Unsafe installation directory"
+if [ ! -e "$BASE" ]; then mkdir -m 700 "$BASE" || early "Cannot create directory"; fi
+[ -d "$BASE" ] && [ "$(stat -c '%u:%a' "$BASE")" = 0:700 ] || early "Unsafe directory owner or permissions"
+for f in $FILES setup-error last-state; do [ ! -L "$BASE/$f" ] || early "Unexpected symbolic link"; done
+# Never overwrite any existing component or identity during first installation.
+for f in $FILES; do [ ! -e "$BASE/$f" ] || early "Existing or partial installation; use component update or recovery"; done
+mkdir "$RUN" 2>/dev/null || early "Another operation is active"
+W=""; A=""; COMMITTING=0; SUCCESS=0; REASON="Installation interrupted"
+cleanup(){
+  trap - EXIT INT TERM HUP
+  if [ -n "$A" ]; then kill "$A" 2>/dev/null || true; wait "$A" 2>/dev/null || true; fi
+  if [ "$COMMITTING" = 1 ] && [ "$SUCCESS" = 0 ]; then
+    for f in $FILES; do rm -f "$BASE/$f"; done
+  fi
+  if [ -n "$W" ]; then rm -rf "$W"; fi
+  if [ "$SUCCESS" = 1 ]; then
+    rm -f "$BASE/setup-error"
+  else
+    printf '%s\n' "$REASON" > "$BASE/setup-error"
+  fi
+  rm -f "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop"
+  rmdir "$RUN" || true
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+printf '%s\n' "$$" > "$RUN/pid"
+say(){ printf 'INSTALLING %s\n' "$1" > "$RUN/state.tmp"; mv "$RUN/state.tmp" "$RUN/state"; }
+check_stop(){ [ ! -e "$RUN/stop" ] || die "Installation cancelled"; }
+say CHECK
+rm -f "$BASE/setup-error"
+DEFAULT=$(ip -4 route show default) || die "Cannot read default route"
+[ "$(printf '%s\n' "$DEFAULT" | grep -c '^default ')" = 1 ] || die "Expected one default IPv4 route"
+printf '%s\n' "$DEFAULT" | grep -Eq ' dev eth0( |$)' || die "Ethernet required"
+if ip link show novatvtest >/dev/null 2>&1; then die "Existing VPN interface"; fi
+for route in 0.0.0.0/1 128.0.0.0/1 162.159.198.2/32; do
+  R=$(ip -4 route show exact "$route") || die "Route inspection failed"
+  [ -z "$R" ] || die "Existing VPN route"
+done
+if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "Local VPN proxy port occupied"; fi
+FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+case "$FREE" in ''|*[!0-9]*) die "Cannot determine free space";; esac
+[ "$FREE" -ge 204800 ] || die "At least 200 MB free space required"
+SRC=""
+for d in /media/developer/apps/usr/palm/applications/com.novatunnel.tv/backend /media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend; do
+  if [ -f "$d/controller.sh" ] && [ -f "$d/catalog-tool" ]; then SRC="$d"; break; fi
+done
+[ -n "$SRC" ] || die "Bundled components not found"
+W=$(mktemp -d "$BASE/.setup.XXXXXX")
+for f in controller.sh catalog-tool; do cp "$SRC/$f" "$W/$f" || die "Cannot copy bundled components"; chmod 700 "$W/$f"; done
+(cd "$W" && printf '%s  controller.sh\n%s  catalog-tool\n' '@CONTROLLER_SHA@' '@CATALOG_SHA@' | sha256sum -c - >/dev/null) || die "Bundled checksum mismatch"
+sh -n "$W/controller.sh" || die "Controller syntax failed"
+fetch(){
+  check_stop
+  curl -4fsSL --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize 104857600 "$1" -o "$W/$2" || die "Download failed: $2"
+  printf '%s  %s\n' "$3" "$W/$2" | sha256sum -c - >/dev/null || die "Checksum mismatch: $2"
+}
+say XRAY
+fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm64-v8a.zip' xray.zip 1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d
+unzip -o "$W/xray.zip" xray -d "$W" >/dev/null || die "Xray extraction failed"
+say AETHER
+fetch 'https://github.com/patterniha/Aether/releases/download/v2.5.4/aether-linux-aarch64-musl.tar.gz' aether.tar.gz be6e8499dcf649f53120cb979efcdcb4712e859d17b037809e89b8c7d3e0215e
+tar -xzf "$W/aether.tar.gz" -C "$W" aether || die "Aether extraction failed"
+say HEV
+fetch 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel-linux-arm64' hev 06d08f6f9f14a7531b929a80db46e7157c7fbf71ea633bee7c6e2592b0af69ca
+chmod 700 "$W/xray" "$W/aether" "$W/hev"
+"$W/xray" version >/dev/null 2>&1 || die "Xray incompatible"
+"$W/aether" --version >/dev/null 2>&1 || die "Aether incompatible"
+# Exercise catalog helper before publishing files, with no external input.
+printf '[]\n' > "$W/empty.json"
+"$W/catalog-tool" list "$W/empty.json" >/dev/null || die "Catalog helper incompatible"
+check_stop
+say WARP
+cd "$W"
+"$W/aether" --masque --peer 162.159.198.2:500 --tls-verify --bind 127.0.0.1:1819 --masque-config "$W/aether-masque.toml" >"$W/registration.log" 2>&1 &
+A=$!
+N=0; OK=0
+while [ "$N" -lt 12 ]; do
+  check_stop
+  kill -0 "$A" 2>/dev/null || die "WARP registration stopped"
+  if curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 https://www.cloudflare.com/cdn-cgi/trace | grep -q '^warp=on$'; then OK=1; break; fi
+  N=$((N+1)); sleep 3
+done
+kill "$A" 2>/dev/null || true; wait "$A" 2>/dev/null || true; A=""
+[ "$OK" = 1 ] && [ -s "$W/aether-masque.toml" ] || die "WARP registration could not be verified"
+chmod 600 "$W/aether-masque.toml"
+check_stop
+say FINISH
+for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installation changed concurrently"; done
+COMMITTING=1
+# Publish controller last: the UI cannot see an installed controller too early.
+for f in xray aether hev catalog-tool aether-masque.toml controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.6.5' ] || die "Controller version mismatch"
+printf '%s\n' OFF > "$BASE/last-state"
+SUCCESS=1
