@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.6.5: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.7.0: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -16,11 +16,11 @@ say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 version)
-  echo 0.6.5
+  echo 0.7.0
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.6.5'
+  echo 'BACKEND|0.7.0'
   echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
@@ -83,6 +83,32 @@ refresh-worker)
   [ ! -f "$RUN/stop" ] || { RESULT=OFF; exit 0; }
   mv "$RUN/countries.new" "$BASE/countries.json" || exit 1
   RESULT=OFF
+  exit 0 ;;
+speed)
+  # Explicit single 5 MB transfer over the running tunnel's loopback proxy.
+  # Reject results if the verified session or relay changes during the request.
+  BEFORE=$(/bin/sh "$SELF" status)
+  case "$BEFORE" in ON_IPV4\ *) ;; *) echo "SPEED_ERROR: VPN is not verified"; exit 0;; esac
+  SESSION=$(cat "$RUN/healthy-since" 2>/dev/null) || { echo "SPEED_ERROR: session unavailable"; exit 0; }
+  case "$SESSION" in ''|*[!0-9]*) echo "SPEED_ERROR: session unavailable"; exit 0;; esac
+  KEY=$(printf '%s\n' "$BEFORE" | awk 'NF==7 {print $7}')
+  printf '%s\n' "$KEY" | grep -Eq '^([0-9a-f]{10}|-)$' || { echo "SPEED_ERROR: relay unavailable"; exit 0; }
+  DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --max-time 15 --max-filesize 5000000 -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_total}' 'https://speed.cloudflare.com/__down?bytes=5000000') || { echo "SPEED_ERROR: download incomplete or timed out"; exit 0; }
+  AFTER=$(/bin/sh "$SELF" status)
+  case "$AFTER" in ON_IPV4\ *) ;; *) echo "SPEED_ERROR: connection changed"; exit 0;; esac
+  [ "$SESSION" = "$(cat "$RUN/healthy-since" 2>/dev/null)" ] && [ "$(printf '%s\n' "$BEFORE" | cut -d' ' -f3-)" = "$(printf '%s\n' "$AFTER" | cut -d' ' -f3-)" ] || { echo "SPEED_ERROR: connection changed"; exit 0; }
+  RATE=$(printf '%s\n' "$DATA" | awk 'NF==3 && $1==200 && $2==5000000 && $3>0 {n=int($2*8/$3/100000+0.5);if(n>0&&n<=100000) print n}')
+  [ -n "$RATE" ] || { echo "SPEED_ERROR: invalid response"; exit 0; }
+  printf 'SPEED|%s|%s\n' "$KEY" "$RATE"
+  exit 0 ;;
+traffic)
+  S=$(/bin/sh "$SELF" status)
+  case "$S" in ON_IPV4\ *) ;; *) echo 'TRAFFIC_ERROR'; exit 0;; esac
+  RX=$(cat "/sys/class/net/$TUN/statistics/rx_bytes" 2>/dev/null) || exit 0
+  TX=$(cat "/sys/class/net/$TUN/statistics/tx_bytes" 2>/dev/null) || exit 0
+  case "$RX:$TX" in *[!0-9:]*|:*|*:) echo 'TRAFFIC_ERROR'; exit 0;; esac
+  # On a userspace TUN, RX is injected into the kernel (download).
+  printf 'TRAFFIC|%s|%s\n' "$RX" "$TX"
   exit 0 ;;
 status)
   if [ -d "$RUN" ]; then
