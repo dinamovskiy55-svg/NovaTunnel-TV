@@ -1,9 +1,9 @@
-# NovaTunnel TV — 0.6.1 Alpha installation
+# NovaTunnel TV — 0.6.2 Alpha installation
 
 Experimental client for an already rooted ARM64 LG webOS TV with Ethernet, /dev/net/tun and a functioning root Homebrew Channel service. Earlier components were tested on LG C5 only. Never overwrite system partitions. IPv6, local DNS and more-specific routes may bypass the tunnel; no kill switch. Public VLESS relays are untrusted. Do not use for sensitive traffic.
 
 ## Install
-1. Download NovaTunnel-TV-0.6.1-install.zip from Releases and extract on a trusted phone/computer. Verify SHA256SUMS with sha256sum -c SHA256SUMS.
+1. Download NovaTunnel-TV-0.6.2-install.zip from Releases and extract on a trusted phone/computer. Verify SHA256SUMS with sha256sum -c SHA256SUMS.
 2. Stop any previous NovaTunnel session, confirm OFF, and close its UI. Do not start it during installation.
 3. In the extracted directory, run: ssh root@TV_IP 'umask 077; mkdir -p /tmp/nova-install' and scp -O ./* root@TV_IP:/tmp/nova-install/ (replace TV_IP with your own TV address).
 4. Connect via ssh root@TV_IP. Use SSH keys rather than a default password; never expose SSH to the Internet.
@@ -24,4 +24,6 @@ The package does not redistribute those upstream executable binaries or anyone's
 
 Upgrade from 0.5.3 requires the new controller.sh and catalog-tool with the IPK. Country health scanning runs only offline, up to 20 candidates per batch. HTTPS latency is not throughput. Failed entries can be pruned after explicit confirmation; results expire in 24 hours.
 
-0.6.1: automatic recovery is limited to three attempts; manual Disconnect cancels recovery. The selected country is preserved. No kill switch: traffic may bypass VPN during recovery. Upgrade the controller and catalog-tool together with the IPK.
+0.6.2: automatic recovery is limited to three attempts; manual Disconnect cancels recovery. The selected country is preserved. No kill switch: traffic may bypass VPN during recovery. Upgrade the controller and catalog-tool together with the IPK.
+
+For existing installations, stop VPN, update IPK via Homebrew and press Update components in NovaTunnel TV. Matching modules are bundled. Fresh TV installation still needs the separate installer. The in-app upgrade has not been hardware-tested.
