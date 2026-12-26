@@ -11,7 +11,12 @@ die(){ REASON="$*"; exit 1; }
 early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 0; }
 # PREFLIGHT
 [ "$(id -u)" = 0 ] || early "Homebrew root service required"
-[ "$(uname -m)" = aarch64 ] || early "ARM64 required"
+case "$(uname -m)" in
+  aarch64) ARCH=arm64; HELPER=catalog-tool; HELPER_SHA='@CATALOG_SHA@';;
+  armv7l|armv7) ARCH=armv7; HELPER=catalog-tool-armv7; HELPER_SHA='@CATALOG_ARM_SHA@';;
+  *) ARCH=unsupported;;
+esac
+[ "$ARCH" != unsupported ] || early "Unsupported CPU: $(uname -m)"
 [ -c /dev/net/tun ] || early "TUN device missing"
 for cmd in ip curl sha256sum tar unzip nohup mktemp awk stat df; do command -v "$cmd" >/dev/null || early "Missing tool: $cmd"; done
 [ ! -L "$BASE" ] || early "Unsafe installation directory"
@@ -22,6 +27,11 @@ for f in $FILES setup-error last-state; do [ ! -L "$BASE/$f" ] || early "Unexpec
 for f in $FILES; do [ ! -e "$BASE/$f" ] || early "Existing or partial installation; use component update or recovery"; done
 mkdir "$RUN" 2>/dev/null || early "Another operation is active"
 # DETACHED WORKER
+case "$(uname -m)" in
+  aarch64) ARCH=arm64; HELPER=catalog-tool; HELPER_SHA='@CATALOG_SHA@';;
+  armv7l|armv7) ARCH=armv7; HELPER=catalog-tool-armv7; HELPER_SHA='@CATALOG_ARM_SHA@';;
+  *) ARCH=unsupported;;
+esac
 W=""; A=""; COMMITTING=0; SUCCESS=0; REASON="Installation interrupted"
 cleanup(){
   trap - EXIT INT TERM HUP
@@ -59,12 +69,14 @@ case "$FREE" in ''|*[!0-9]*) die "Cannot determine free space";; esac
 [ "$FREE" -ge 204800 ] || die "At least 200 MB free space required"
 SRC=""
 for d in /media/developer/apps/usr/palm/applications/com.novatunnel.tv/backend /media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend; do
-  if [ -f "$d/controller.sh" ] && [ -f "$d/catalog-tool" ]; then SRC="$d"; break; fi
+  if [ -f "$d/controller.sh" ] && [ -f "$d/$HELPER" ]; then SRC="$d"; break; fi
 done
 [ -n "$SRC" ] || die "Bundled components not found"
 W=$(mktemp -d "$BASE/.setup.XXXXXX")
-for f in controller.sh catalog-tool; do cp "$SRC/$f" "$W/$f" || die "Cannot copy bundled components"; chmod 700 "$W/$f"; done
-(cd "$W" && printf '%s  controller.sh\n%s  catalog-tool\n' '@CONTROLLER_SHA@' '@CATALOG_SHA@' | sha256sum -c - >/dev/null) || die "Bundled checksum mismatch"
+for f in controller.sh catalog-tool; do
+  name="$f"; [ "$f" != catalog-tool ] || name="$HELPER"
+  cp "$SRC/$name" "$W/$f" || die "Cannot copy bundled components"; chmod 700 "$W/$f"; done
+(cd "$W" && printf '%s  controller.sh\n%s  catalog-tool\n' '@CONTROLLER_SHA@' "$HELPER_SHA" | sha256sum -c - >/dev/null) || die "Bundled checksum mismatch"
 sh -n "$W/controller.sh" || die "Controller syntax failed"
 fetch(){
   check_stop
@@ -72,13 +84,25 @@ fetch(){
   printf '%s  %s\n' "$3" "$W/$2" | sha256sum -c - >/dev/null || die "Checksum mismatch: $2"
 }
 say XRAY
+if [ "$ARCH" = armv7 ]; then
+fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm32-v7a.zip' xray.zip 2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b
+else
 fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm64-v8a.zip' xray.zip 1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d
+fi
 unzip -o "$W/xray.zip" xray -d "$W" >/dev/null || die "Xray extraction failed"
 say AETHER
+if [ "$ARCH" = armv7 ]; then
+fetch 'https://github.com/patterniha/Aether/releases/download/v2.5.4/aether-linux-armv7-musl.tar.gz' aether.tar.gz 696222e87da45cbfaf77049e2320f7a03a1ef0b50dd9ed5d4ef8c019ee526474
+else
 fetch 'https://github.com/patterniha/Aether/releases/download/v2.5.4/aether-linux-aarch64-musl.tar.gz' aether.tar.gz be6e8499dcf649f53120cb979efcdcb4712e859d17b037809e89b8c7d3e0215e
+fi
 tar -xzf "$W/aether.tar.gz" -C "$W" aether || die "Aether extraction failed"
 say HEV
+if [ "$ARCH" = armv7 ]; then
+fetch 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel-linux-arm32' hev 0eef9931bc319dc91e68ce31e30f3be465805a40f1b324ac1deabc22e021f618
+else
 fetch 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel-linux-arm64' hev 06d08f6f9f14a7531b929a80db46e7157c7fbf71ea633bee7c6e2592b0af69ca
+fi
 chmod 700 "$W/xray" "$W/aether" "$W/hev"
 "$W/xray" version >/dev/null 2>&1 || die "Xray incompatible"
 "$W/aether" --version >/dev/null 2>&1 || die "Aether incompatible"
@@ -106,6 +130,6 @@ for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installat
 COMMITTING=1
 # Publish controller last: the UI cannot see an installed controller too early.
 for f in xray aether hev catalog-tool aether-masque.toml controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.1' ] || die "Controller version mismatch"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.2' ] || die "Controller version mismatch"
 printf '%s\n' OFF > "$BASE/last-state"
 SUCCESS=1
