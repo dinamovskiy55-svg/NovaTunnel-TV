@@ -1,16 +1,12 @@
-# NovaTunnel TV 0.3 Alpha
-Experimental WARP client for a rooted LG webOS TV. The Android app is a separate project. This alpha uses independent shell control and the separately installed upstream Linux ARM64 executables; it does not redistribute those binaries or WARP identities.
- 
-## Scope
-- Tested hardware prerequisites on LG C5: ARM64, TUN, IPv4 routes, Xray 26.10.31, Aether 2.5.4, Hev 2.21.0.
-- GUI calls Homebrew Channel exec with only fixed start/start-long/stop/status commands. GUI-to-root service access and initial IPv4 WARP connection confirmed on the LG C5 in 0.2.
-- A 120-second or 1800-second IPv4 WARP trial starts after explicit user action and successful route/HTTPS proof. It keeps existing default and LAN routes and adds two temporary /1 routes and an exception for the fixed WARP peer. A normal stop or detected failure removes only routes added by the controller. Checks HTTPS WARP proof every 30 seconds; stops on proof failure instead of silently reconnecting. The 30-minute mode has not yet been tested on hardware. No auto-start or reboot hooks.
-- IPv6, local DNS, more-specific routes and possibly already-open connections can bypass this trial. **Not a privacy VPN or kill switch.** Only WARP, no exit-country selection. A hard crash or SIGKILL can prevent cleanup; reboot restores normal nonpersistent kernel routes. Do not start another session if cleanup is uncertain.
- 
-## Prepare on TV through authorized SSH
-Use the already verified binaries from /media/internal/novatunnel-test and the identity at $HOME/.nova-warp/aether-masque.toml. Review controller.sh at a pinned commit before copying it into /var/lib/novatunnel-tv. Keep the directory mode 700 and identity mode 600, executables root-owned and executable. Never upload the identity, logs or credentials. Do not overwrite an existing controller directory during a running session.
- 
-The app uses /bin/sh /var/lib/novatunnel-tv/controller.sh status (or start/stop). Test status from SSH and then from the app. If Homebrew denies exec, keep using SSH; do not broaden service permissions blindly.
- 
-## Build
-GitHub Actions generates icons, checks syntax, packages with LG ares-package and uploads an IPK. Install it with an existing authorized webOS IPK installation method.
+# NovaTunnel TV 0.4 Alpha
+
+Experimental IPv4 client for rooted LG webOS. Uses previously installed Xray, Aether and Hev; no binary redistribution. The 0.2 WARP-only connection and TUN route were verified on LG C5. This release adds manual selection of up to 30 owner-imported VLESS exits (TCP TLS/REALITY, WebSocket TLS), not a built-in verified server list. Aether WARP remains the entry; the selected VLESS exit uses Xray sockopt.dialerProxy. Selection is locked during a session. No silent fallback.
+
+## Import
+On a trusted phone/computer, put authorized VLESS share links, one per line, in a private text file. Run `python3 scripts/import_profiles.py links.txt profiles` (output directory must be new). Importer rejects unsupported formats, keeps certificate verification enabled, and outputs a maximum of 30 numbered JSON/name pairs. Labels are author supplied, not verified countries. Review the profiles locally; never upload credentials to GitHub. Copy the directory via authenticated SSH to /var/lib/novatunnel-tv/profiles on the TV while stopped, root-owned mode 700, files 600. Refresh the list in the app. A failed connection may be acknowledged with Stop only if the temporary routes and interface are absent.
+
+## Limits
+2 or 30 minute bounded sessions, no persistent auto-start. IPv6, local DNS and more-specific routes can bypass the tunnel; not a privacy VPN or kill switch. Exit IPv4 must differ from WARP entry and match the pre-route probe; rotating exits can be rejected. Check every 30 seconds; failure restores ordinary routes on normal cleanup, not automatic reconnection. A hard crash may require a reboot or manual inspection. No arbitrary commands or network listener for GUI control. Manual exit mode and new background session behavior have not been tested on the TV. Third-party proxies must be trusted by the user.
+
+## Installation
+Install the matching IPK and controller.sh from the same CI artifact. Stop existing session and verify original routes first. Keep /var/lib/novatunnel-tv private. The already installed aether-masque.toml identity stays local. Never replace controller during active session. Use the existing authorized SSH and Homebrew Channel.
