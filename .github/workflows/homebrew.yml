@@ -25,7 +25,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
-      APPROVED_SHA: '7cec8566e318385d91d2aa470abcf955ae538cd1'
+      APPROVED_SHA: '7de1893ce3f6356397b5ff5d45082dd5015d505d'
       VERSION: '0.6.5'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
