@@ -18,3 +18,12 @@ func TestScanBatch(t *testing.T){
  got:=scanCandidates(p,h,100000)
  if len(got)!=20||got[0].ID=="recent"{t.Fatal("scan prioritization failed")}
 }
+
+func TestDeferAvoided(t *testing.T) {
+ a:="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ b:="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ c:="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+ p:=[]Profile{{ID:a},{ID:b},{ID:c}}
+ got:=deferAvoided(p,[]string{a})
+ if got[0].ID!=b||got[1].ID!=c||got[2].ID!=a{t.Fatal(got)}
+}
