@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.7.0: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.7.1: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -16,11 +16,11 @@ say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 version)
-  echo 0.7.0
+  echo 0.7.1
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.7.0'
+  echo 'BACKEND|0.7.1'
   echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
@@ -85,21 +85,50 @@ refresh-worker)
   RESULT=OFF
   exit 0 ;;
 speed)
-  # Explicit single 5 MB transfer over the running tunnel's loopback proxy.
-  # Reject results if the verified session or relay changes during the request.
+  # Explicit bounded parallel transfers; never fall back to a direct connection.
+  MODE="${2:-full}"
+  case "$MODE" in quick) STREAMS=2; BYTES=2500000;; full) STREAMS=4; BYTES=5000000;; *) echo "SPEED_ERROR: invalid mode"; exit 0;; esac
   BEFORE=$(/bin/sh "$SELF" status)
   case "$BEFORE" in ON_IPV4\ *) ;; *) echo "SPEED_ERROR: VPN is not verified"; exit 0;; esac
   SESSION=$(cat "$RUN/healthy-since" 2>/dev/null) || { echo "SPEED_ERROR: session unavailable"; exit 0; }
   case "$SESSION" in ''|*[!0-9]*) echo "SPEED_ERROR: session unavailable"; exit 0;; esac
   KEY=$(printf '%s\n' "$BEFORE" | awk 'NF==7 {print $7}')
   printf '%s\n' "$KEY" | grep -Eq '^([0-9a-f]{10}|-)$' || { echo "SPEED_ERROR: relay unavailable"; exit 0; }
-  DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --max-time 15 --max-filesize 5000000 -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_total}' 'https://speed.cloudflare.com/__down?bytes=5000000') || { echo "SPEED_ERROR: download incomplete or timed out"; exit 0; }
+  LOCK="$BASE/.speed-lock"
+  mkdir "$LOCK" 2>/dev/null || { echo "SPEED_ERROR: another measurement is active"; exit 0; }
+  TMP=""; PIDS=""
+  finish_speed(){
+    trap - EXIT INT TERM HUP
+    for p in $PIDS; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+    if [ -n "$TMP" ]; then rm -f "$TMP"/result-*; rmdir "$TMP" 2>/dev/null || true; fi
+    rmdir "$LOCK" 2>/dev/null || true
+  }
+  trap finish_speed EXIT
+  trap 'exit 1' INT TERM HUP
+  TMP=$(mktemp -d "$LOCK/result.XXXXXX") || { echo "SPEED_ERROR: temporary storage unavailable"; exit 0; }
+  clock_cs(){ awk 'NR==1 && $1 ~ /^[0-9]+[.][0-9]+$/ {printf "%.0f\n",$1*100}' /proc/uptime; }
+  START=$(clock_cs)
+  case "$START" in ''|*[!0-9]*) echo "SPEED_ERROR: timer unavailable"; exit 0;; esac
+  I=1
+  while [ "$I" -le "$STREAMS" ]; do
+    curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --max-time 15 --max-filesize "$BYTES" -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_total}\n' "https://speed.cloudflare.com/__down?bytes=$BYTES" > "$TMP/result-$I" 2>/dev/null &
+    PIDS="$PIDS $!"
+    I=$((I+1))
+  done
+  FAILED=0
+  for p in $PIDS; do wait "$p" || FAILED=1; done
+  PIDS=""
+  END=$(clock_cs)
+  case "$END" in ''|*[!0-9]*) echo "SPEED_ERROR: timer unavailable"; exit 0;; esac
   AFTER=$(/bin/sh "$SELF" status)
   case "$AFTER" in ON_IPV4\ *) ;; *) echo "SPEED_ERROR: connection changed"; exit 0;; esac
   [ "$SESSION" = "$(cat "$RUN/healthy-since" 2>/dev/null)" ] && [ "$(printf '%s\n' "$BEFORE" | cut -d' ' -f3-)" = "$(printf '%s\n' "$AFTER" | cut -d' ' -f3-)" ] || { echo "SPEED_ERROR: connection changed"; exit 0; }
-  RATE=$(printf '%s\n' "$DATA" | awk 'NF==3 && $1==200 && $2==5000000 && $3>0 {n=int($2*8/$3/100000+0.5);if(n>0&&n<=100000) print n}')
+  [ "$FAILED" = 0 ] || { echo "SPEED_ERROR: download incomplete or timed out"; exit 0; }
+  # Aggregate bytes divided by elapsed wall time, not the sum of individual rates.
+  # All streams must return HTTP 200 and their entire expected payload.
+  RATE=$(awk -v bytes="$BYTES" -v streams="$STREAMS" -v elapsed="$((END-START))" 'NF==3 && $1==200 && $2==bytes && $3>0 {ok++; total+=$2} END {if(NR==streams&&ok==streams&&elapsed>0){n=int(total*8/elapsed/1000+0.5);if(n>0&&n<=100000) print n}}' "$TMP"/result-*)
   [ -n "$RATE" ] || { echo "SPEED_ERROR: invalid response"; exit 0; }
-  printf 'SPEED|%s|%s\n' "$KEY" "$RATE"
+  printf 'SPEED|%s|%s|%s|%s\n' "$KEY" "$RATE" "$STREAMS" "$((STREAMS*BYTES/1000000))"
   exit 0 ;;
 traffic)
   S=$(/bin/sh "$SELF" status)
