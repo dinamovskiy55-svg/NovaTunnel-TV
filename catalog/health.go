@@ -88,3 +88,11 @@ func healthCommand(a []string){
  default:fail()
  }
 }
+
+ // Keep the existing latency order within each group. Tried relays are moved
+ // to the end, not permanently banned, so small countries remain usable.
+ func deferAvoided(p []Profile, ids []string) []Profile {
+  seen:=map[string]bool{}; for _,id:=range ids { if hexID.MatchString(id) {seen[id]=true} }
+  out:=make([]Profile,0,len(p)); for _,x:=range p {if !seen[x.ID]{out=append(out,x)}}
+  for _,x:=range p {if seen[x.ID]{out=append(out,x)}}; return out
+ }
