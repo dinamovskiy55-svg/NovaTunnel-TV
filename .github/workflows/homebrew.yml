@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful 0.7.0 build run ID"
+        description: "Successful 0.7.1 build run ID"
         required: true
         default: ""
 permissions:
@@ -25,8 +25,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
-      APPROVED_SHA: '4b63b249610b5fa924120306b61ae8129551496f'
-      VERSION: '0.7.0'
+      APPROVED_SHA: '5614c0991663f302e46092216171decfa805d839'
+      VERSION: '0.7.1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -45,7 +45,7 @@ jobs:
           mkdir -p publish
           python3 scripts/icons.py
           python3 scripts/homebrew_feed.py bundle publish "$VERSION"
-          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 Ethernet TVs. Existing installations: stop VPN and press Update components. Includes measured speed, relay favorites, seven-day scan history, app shortcuts and opt-in app-open automation. The app downloads and verifies upstream cores and creates a local WARP identity. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
+          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 Ethernet TVs. Existing installations: stop VPN and press Update components. Includes 2/4-stream download measurement, redesigned settings, relay favorites, scan history and app shortcuts. The app downloads and verifies upstream cores and creates a local WARP identity. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
           cp "bundle/NovaTunnel-TV-$VERSION-install.zip" publish/
           (cd publish && sha256sum "NovaTunnel-TV-$VERSION-install.zip" > "NovaTunnel-TV-$VERSION-install.zip.sha256")
       - name: Publish UI and separate installation archive
@@ -65,7 +65,7 @@ jobs:
               fi
             done
             gh release upload homebrew icon.png apps.json --clobber
-            gh release edit homebrew --notes "NovaTunnel TV 0.7.0 Alpha. Existing installations: stop VPN, update in Homebrew and press Update components in NovaTunnel. Controller and helper are bundled. Fresh installations: install from Homebrew, open NovaTunnel and press Install VPN. The SSH installer remains a fallback. Rooted ARM64 webOS with Ethernet required. Recovery and scans are not hardware-tested. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release edit homebrew --notes "NovaTunnel TV 0.7.1 Alpha. Existing installations: stop VPN, update in Homebrew and press Update components in NovaTunnel. Controller and helper are bundled. Fresh installations: install from Homebrew, open NovaTunnel and press Install VPN. The SSH installer remains a fallback. Rooted ARM64 webOS with Ethernet required. Recovery and scans are not hardware-tested. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           else
             gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes first installation from the app and offline component upgrade for existing installations. Requires compatible rooted ARM64 Ethernet TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           fi
