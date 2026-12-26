@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.3: bounded IPv4 WARP sessions for a rooted webOS TV.
+# NovaTunnel TV 0.4: bounded IPv4 WARP and imported exit profiles.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -13,7 +13,18 @@ TUN=novatvtest
 [ "$(id -u)" = 0 ] || { echo "ERROR: root required"; exit 1; }
 [ -d "$BASE" ] || { echo "ERROR: install controller first"; exit 1; }
 say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state"; }
+valid_slot() { case "$1" in 00|0[1-9]|[12][0-9]|30) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
+catalog)
+  echo "00|WARP · автоматический регион"
+  for F in "$BASE"/profiles/[0-3][0-9].name; do
+    [ -f "$F" ] || continue
+    SLOT=${F##*/}; SLOT=${SLOT%.name}
+    valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ -s "$BASE/profiles/$SLOT.json" ] || continue
+    printf '%s|' "$SLOT"
+    head -n 1 "$F"
+  done
+  exit 0 ;;
 status)
   if [ -d "$RUN" ]; then
     if [ -f "$RUN/pid" ]; then
@@ -30,16 +41,21 @@ stop)
 start|start-long)
   LEASE=120
   [ "$1" != start-long ] || LEASE=1800
+  SLOT="${2:-00}"
+  valid_slot "$SLOT" || { echo "ERROR: invalid server slot"; exit 0; }
+  if [ "$SLOT" != 00 ] && [ ! -s "$BASE/profiles/$SLOT.json" ]; then echo "ERROR: server missing"; exit 0; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop or inspect current session"; exit 0; fi
   say STARTING
-  nohup /bin/sh "$SELF" worker "$LEASE" </dev/null > "$RUN/worker.log" 2>&1 &
+  nohup /bin/sh "$SELF" worker "$LEASE" "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
   echo STARTING
   exit 0 ;;
 worker)
   LEASE="${2:-120}"
   case "$LEASE" in 120|1800) ;; *) echo "ERROR: invalid lease"; exit 1;; esac
   [ -d "$RUN" ] || exit 1
-  printf '%s\n' "$" > "$RUN/pid" ;;
+  SLOT="${3:-00}"
+  valid_slot "$SLOT" || exit 1
+  printf '%s\n' "$$" > "$RUN/pid" ;;
 *) echo "ERROR: unknown action"; exit 1 ;;
 esac
 A="" X="" H="" P="" R1="" R2=""
@@ -83,9 +99,19 @@ IFACE=$(printf '%s\n' "$DEFAULT" | awk '{for(i=1;i<NF;i++)if($i=="dev")print $(i
 [ -z "$(ip -4 route show exact 128.0.0.0/1)" ] || die "existing split route"
 # Explicitly check local proxy ports before any route change.
 if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "proxy port occupied"; fi
+# Only owner-installed profiles are accepted; UI sends a two-digit slot.
+if [ "$SLOT" = 00 ]; then
 cat > "$BASE/chain.json" <<'JSON'
-{"inbounds":[{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"protocol":"socks","settings":{"address":"127.0.0.1","port":1819}}]}
+{"inbounds":[{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"tag":"warp","protocol":"socks","settings":{"address":"127.0.0.1","port":1819}}]}
 JSON
+else
+  [ -s "$BASE/profiles/$SLOT.json" ] || die "server missing"
+  {
+    printf '%s' '{"inbounds":[{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":['
+    cat "$BASE/profiles/$SLOT.json"
+    printf '%s\n' ',{"tag":"warp","protocol":"socks","settings":{"address":"127.0.0.1","port":1819}}]}'
+  } > "$BASE/chain.json"
+fi
 cat > "$BASE/hev.yml" <<'YAML'
 tunnel:
   name: novatvtest
@@ -110,7 +136,10 @@ sleep 2
 check_stop
 kill -0 "$X" || die "Xray stopped"
 TRACE=https://www.cloudflare.com/cdn-cgi/trace
-curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 15 "$TRACE" | grep -q '^warp=on$' || die "proxy WARP proof failed"
+curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE" | grep -q '^warp=on$' || die "entry WARP proof failed"
+ENTRY=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE" | grep '^ip=' | head -n 1 | cut -d= -f2)
+[ -n "$ENTRY" ] || die "entry IP missing"
+curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 15 "$TRACE" >/dev/null || die "selected proxy not reachable"
 check_stop
 ./hev hev.yml > hev.log 2>&1 &
 H=$!
@@ -126,18 +155,16 @@ ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
 # HTTPS proof checks IPv4 routing and reports only validated public metadata.
 prove() {
   DATA=$(curl -4fsS --noproxy '*' --max-time 10 "$TRACE") || return 1
-  printf '%s\n' "$DATA" | grep -q '^warp=on
-exit 0
- || return 1
-  LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}
-exit 0
- | head -n 1 | cut -d= -f2)
-  COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}
-exit 0
- | head -n 1 | cut -d= -f2)
-  PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}
-exit 0
- | head -n 1 | cut -d= -f2)
+  LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+  COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}$' | head -n 1 | cut -d= -f2)
+  PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+  [ -n "$PUB" ] || return 1
+  if [ "$SLOT" = 00 ]; then
+    printf '%s\n' "$DATA" | grep -q '^warp=on$' || return 1
+  else
+    # A third-party exit need not report warp=on; reject unchanged entry IP.
+    [ "$PUB" != "$ENTRY" ] || return 1
+  fi
   return 0
 }
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
@@ -160,7 +187,7 @@ while :; do
     NEXT=$((NOW+30))
     check_stop
   fi
-  say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--}"
+  say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT"
   sleep 2
 done
 exit 0
