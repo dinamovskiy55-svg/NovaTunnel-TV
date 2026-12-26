@@ -3,14 +3,15 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const html=fs.readFileSync('app/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
-function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false){
+function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={}){
  const elements={},calls=[],queue=[];let tick,phase=status,listing=initial;
  function element(){return {disabled:false,hidden:true,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
  const doc={getElementById(id){return elements[id]||(elements[id]=element())},addEventListener(){},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
+ if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.6.5');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.7.0');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -19,14 +20,16 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false){
  else if(action==='start-long 00'){out='STARTING';phase='ON_IPV4 U32 DE FRA 104.28.1.1 00';}
  else if(action==='start-long UA 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789';}
  else if(action==='start-long UA'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.2 UA 012345678c';}
- else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|6|6\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6';}
+ else if(action==='speed')out='SPEED|0123456789|123';
+ else if(action==='traffic')out='TRAFFIC|12000000|1000000';
+ else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|6|6|3|4\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6';}
  else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
  else if(action==='prune UA'){out='PRUNED 1';phase='OFF';}
  else if(action==='stop'){out='STOP_REQUESTED';phase='OFF';}
  else throw Error(action);
  queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:out})));
  }}
- const ctx={document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(){}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
+ const ctx={document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
  drain();
@@ -43,4 +46,7 @@ s=scenario('00|0\nUA|5','OFF','OFF',true);assert.equal(s.elements.long.disabled,
 s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00','OFF',true);assert.equal(s.elements.upgrade.disabled,true);
 s=scenario('00|0\nHEALTH|1\nUA|4');s.elements.manage.onclick();s.step();assert.equal(s.elements.healthRows.children.length,4);s.elements.healthRows.children[0].onclick();assert.match(s.elements.manualChoice.textContent,/0123456789/);s.connect();assert.ok(s.calls.includes('start-long UA 0123456789'));s.step();assert.match(s.elements.subtitle.textContent,/0123456789/);s.disconnect();s.step();s.elements.manage.onclick();s.step();s.elements.autoRelay.onclick();assert.match(s.elements.manualChoice.textContent,/автоматически/);s.connect();assert.ok(s.calls.includes('start-long UA'));
 s=scenario('','SETUP_REQUIRED','OFF',false,true);assert.equal(s.elements.setup.hidden,false);assert.equal(s.elements.setup.disabled,false);assert.equal(s.elements.long.disabled,true);s.elements.setup.onclick();s.step();assert.ok(s.calls.includes('setup-bundled'));assert.equal(s.elements.state.textContent,'Установка VPN…');assert.equal(s.elements.setup.disabled,true);s.step();assert.equal(s.elements.state.textContent,'Установка VPN…');assert.equal(s.elements.setup.disabled,true);s.step();assert.equal(s.elements.setup.hidden,true);assert.equal(s.elements.long.disabled,false);assert.match(s.elements.upgradeNote.textContent,/VPN установлен/);
-console.log('Catalog, connection, health, recovery, upgrade, manual selection and fresh setup UI passed');
+s=scenario('00|0\nHEALTH|1\nUA|4','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');s.elements.tools.onclick();s.elements.measure.onclick();s.step();assert.ok(s.calls.includes('speed'));assert.match(s.elements.metrics.textContent,/12.3 Мбит/);s.elements.traffic.onclick();s.step();assert.match(s.elements.metrics.textContent,/12.0 МБ/);s.elements.launchYT.onclick();s.step();assert.ok(s.calls.includes('launch youtube.leanback.v4'));s.elements.closeTools.onclick();s.disconnect();s.step();s.elements.manage.onclick();s.step();s.elements.healthRows.children[0].onclick();s.elements.manage.onclick();s.step();s.elements.starRelay.onclick();s.elements.filterFav.onclick();assert.equal(s.elements.healthRows.children.length,1);assert.match(s.elements.manualChoice.textContent,/★/);assert.match(s.elements.healthRows.children[0].children[1].textContent,/история 3\/4/);
+s=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-automation':'{"connect":true}'});assert.ok(s.calls.includes('start-long 00'));s.step();s.disconnect();s.step();assert.equal(s.calls.filter(x=>x==='start-long 00').length,1);
+s=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-automation':'{"refresh":true}'});assert.ok(s.calls.includes('refresh-list'));s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);
+console.log('All UI checks including favorites, speed, traffic and automation passed');
