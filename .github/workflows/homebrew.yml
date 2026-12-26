@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful 0.6.4 build run ID"
+        description: "Successful 0.6.5 build run ID"
         required: true
         default: ""
 permissions:
@@ -25,8 +25,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
-      APPROVED_SHA: 'b36184bf97af6e11598daec6af53d9028c9bbf29'
-      VERSION: '0.6.4'
+      APPROVED_SHA: '7cec8566e318385d91d2aa470abcf955ae538cd1'
+      VERSION: '0.6.5'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -45,7 +45,7 @@ jobs:
           mkdir -p publish
           python3 scripts/icons.py
           python3 scripts/homebrew_feed.py bundle publish "$VERSION"
-          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="For existing installations: stop VPN, update IPK and press Update components. Controller and helper are bundled. Select individual relays or use automatic selection; multi-endpoint health results are preserved. First installation needs upstream cores and identity separately. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
+          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 Ethernet TVs. Existing installations: stop VPN and press Update components. The app downloads and verifies upstream cores and creates a local WARP identity. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
           cp "bundle/NovaTunnel-TV-$VERSION-install.zip" publish/
           (cd publish && sha256sum "NovaTunnel-TV-$VERSION-install.zip" > "NovaTunnel-TV-$VERSION-install.zip.sha256")
       - name: Publish UI and separate installation archive
@@ -65,9 +65,9 @@ jobs:
               fi
             done
             gh release upload homebrew icon.png apps.json --clobber
-            gh release edit homebrew --notes "NovaTunnel TV 0.6.4 Alpha. Existing installations: stop VPN, update in Homebrew and press Update components in NovaTunnel. Controller and helper are bundled. Fresh installations need the separate installer. Rooted ARM64 webOS with Ethernet required. Recovery and scans are not hardware-tested. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release edit homebrew --notes "NovaTunnel TV 0.6.5 Alpha. Existing installations: stop VPN, update in Homebrew and press Update components in NovaTunnel. Controller and helper are bundled. Fresh installations: install from Homebrew, open NovaTunnel and press Install VPN. The SSH installer remains a fallback. Rooted ARM64 webOS with Ethernet required. Recovery and scans are not hardware-tested. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           else
-            gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes offline component upgrade for existing installations; fresh installations need separate installer. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes first installation from the app and offline component upgrade for existing installations. Requires compatible rooted ARM64 Ethernet TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           fi
       - name: Verify published feed, IPK and installation archive
         run: |
