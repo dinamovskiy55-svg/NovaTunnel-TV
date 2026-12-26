@@ -342,7 +342,7 @@ if [ "$1" = scan-worker ]; then
       D=$(fetch_probe 18792 "$TRACE") || D=""
       if read_probe "$D" && [ "$CODE" = 200 ] && trace_fields "$D"; then
         add_hit
-        if [ "$PROBE_IP" != "$ENTRY" ] && [ "$PROBE_LOC" = "$WANT" ]; then ROUND_GEO=1; fi
+        if [ "$PROBE_IP" != "$ENTRY" ] && [ "$PROBE_LOC" = "$WANT" ]; then ROUND_GEO=1; else GEO_MISMATCH=1; fi
       fi
       check_stop
       TRIES=$((TRIES+1))
@@ -378,7 +378,7 @@ if [ "$1" = scan-worker ]; then
     read -r WANT ID < "${C%.json}.meta" || die "invalid candidate"
     [ "$WANT" = "$SLOT" ] || die "invalid candidate country"
     printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
-    BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; TIMES=""
+    BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; GEO_MISMATCH=0; TIMES=""
     if reference_all; then BEFORE=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
     probe_round || LOCAL_ERROR=1
     check_stop
@@ -390,10 +390,16 @@ if [ "$1" = scan-worker ]; then
       if reference_all; then AFTER=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
     fi
     classify_scan
+    REASON=ENDPOINT
+    if [ "$RESULT" = OK ]; then REASON=OK
+    elif [ "$RESULT" = FAIL ]; then REASON=NO_RESPONSE
+    elif [ "$LOCAL_ERROR" = 1 ]; then REASON=LOCAL
+    elif [ "$GEO_MISMATCH" = 1 ]; then REASON=GEO
+    elif [ "$HITS" = 0 ]; then REASON=REFERENCE; fi
     check_stop
     AT=$(date +%s)
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
-    printf '%s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" >> "$BASE/health-v2.tsv" || die "cannot save result"
+    printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"
   done
