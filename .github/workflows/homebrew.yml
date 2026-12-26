@@ -1,0 +1,57 @@
+name: Publish Homebrew catalog
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/homebrew.yml', 'scripts/homebrew_feed.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: novatunnel-homebrew
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: '51968468651'
+      SOURCE_SHA: '95cbe2d32262940d1ae8e6d08658189a71b14cbf'
+      VERSION: '0.5.3'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch previously verified package
+        run: |
+          set -eu
+          gh run view "$SOURCE_RUN" --json conclusion,headSha,headBranch | python3 -c 'import json,os,sys; x=json.load(sys.stdin); assert x["conclusion"]=="success" and x["headSha"]==os.environ["SOURCE_SHA"] and x["headBranch"]=="main"'
+          gh run download "$SOURCE_RUN" -n "NovaTunnel-TV-$VERSION-alpha" -D bundle
+          mkdir -p publish
+          python3 scripts/icons.py
+          python3 scripts/homebrew_feed.py bundle publish "$VERSION"
+      - name: Publish UI only (existing root modules required)
+        run: |
+          set -eu
+          cd publish
+          if gh release view homebrew >/dev/null 2>&1; then
+            gh release view homebrew --json isDraft --jq '.isDraft' | grep -qx false
+            # Never replace an IPK at an existing versioned URL.
+            mkdir -p previous
+            if gh release download homebrew -p "com.novatunnel.tv_${VERSION}_all.ipk" -D previous; then
+              cmp "previous/com.novatunnel.tv_${VERSION}_all.ipk" "com.novatunnel.tv_${VERSION}_all.ipk"
+            else
+              gh release upload homebrew "com.novatunnel.tv_${VERSION}_all.ipk"
+            fi
+            gh release upload homebrew icon.png apps.json --clobber
+          else
+            gh release create homebrew "com.novatunnel.tv_${VERSION}_all.ipk" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "UI only for rooted LG webOS with existing compatible NovaTunnel controller and network modules. Does not install root or network modules. IPv6 and DNS may bypass VPN; public relay operators are untrusted. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+          fi
+      - name: Verify published feed and package
+        run: |
+          curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/homebrew/apps.json" -o /tmp/apps.json
+          cmp publish/apps.json /tmp/apps.json
+          curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/homebrew/com.novatunnel.tv_${VERSION}_all.ipk" -o /tmp/nova.ipk
+          cmp "publish/com.novatunnel.tv_${VERSION}_all.ipk" /tmp/nova.ipk
