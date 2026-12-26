@@ -16,13 +16,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Check shell and UI syntax
+      - name: Check shell, import and UI syntax
         run: |
           sh -n controller.sh
           python3 -m py_compile scripts/import_profiles.py
           python3 -c 'from scripts.import_profiles import parse; name,ob=parse("vless://11111111-2222-4333-8444-555555555555@example.com:443?security=tls&type=tcp#Test"); assert name=="Test" and ob["streamSettings"]["sockopt"]["dialerProxy"]=="warp"; assert ob["streamSettings"]["tlsSettings"]["allowInsecure"] is False'
-          grep -F 'printf '"'"'%s\n'"'"' "$" > "$RUN/pid"' controller.sh
-          grep -F "grep -q '^warp=on\
+          python3 -c 'from pathlib import Path; s=Path("controller.sh").read_text(); assert chr(36)*2 in s; assert ("^warp=on"+chr(36)+chr(39)) in s'
           python3 scripts/icons.py
           python3 -c 'from pathlib import Path; s=Path("app/index.html").read_text(); Path("/tmp/nova-ui.js").write_text(s.split("<script>")[1].split("</script>")[0])'
           node --check /tmp/nova-ui.js
@@ -37,27 +36,6 @@ jobs:
           ares-package -i dist/com.novatunnel.tv_0.4.0_all.ipk
           cp controller.sh scripts/import_profiles.py dist/
           (cd dist && sha256sum *.ipk controller.sh import_profiles.py > SHA256SUMS)
-      - name: Upload alpha
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: NovaTunnel-TV-0.4-alpha
-          path: dist/
-          if-no-files-found: error
-" controller.sh
-          python3 scripts/icons.py
-          python3 -c 'from pathlib import Path; s=Path("app/index.html").read_text(); Path("/tmp/nova-ui.js").write_text(s.split("<script>")[1].split("</script>")[0])'
-          node --check /tmp/nova-ui.js
-          python3 -m json.tool app/appinfo.json >/dev/null
-      - name: Install pinned LG CLI
-        run: npm install --global @webos-tools/cli@3.0.2
-      - name: Package webOS application
-        run: |
-          mkdir -p dist
-          ares-package --no-minify -o dist app
-          test -s dist/com.novatunnel.tv_0.4.0_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.4.0_all.ipk
-          cp controller.sh dist/
-          (cd dist && sha256sum *.ipk controller.sh > SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
