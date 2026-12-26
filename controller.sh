@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.5.1: country selection with optional timed IPv4 test.
+# NovaTunnel TV 0.6.0: country health scan and latency-ranked selection.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -17,8 +17,44 @@ valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 catalog)
   echo '00|0'
+  echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
+health)
+  SLOT="${2:-}"
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
+  [ -s "$BASE/countries.json" ] || { echo "ERROR: catalog missing"; exit 0; }
+  "$BASE/catalog-tool" health "$BASE/countries.json" "$SLOT" "$BASE/health.tsv" || echo "ERROR: health list unavailable"
+  exit 0 ;;
+scan)
+  SLOT="${2:-}"
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
+  [ -s "$BASE/countries.json" ] || { echo "ERROR: catalog missing"; exit 0; }
+  if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
+  say "SCANNING $SLOT 0 0"
+  nohup /bin/sh "$SELF" scan-worker "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
+  echo "SCANNING $SLOT 0 0"
+  exit 0 ;;
+prune)
+  SLOT="${2:-}"
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
+  if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
+  say PRUNING
+  printf '%s\n' "$$" > "$RUN/pid"
+  trap 'rm -f "$RUN/pruned.json" "$RUN/state" "$RUN/pid" "$RUN/stop" "$RUN/state.tmp"; rmdir "$RUN" 2>/dev/null || true' EXIT
+  trap 'exit 1' INT TERM HUP
+  N=$("$BASE/catalog-tool" prune "$BASE/countries.json" "$SLOT" "$BASE/health.tsv" "$RUN/pruned.json") || { echo "ERROR: cannot prune (catalog must remain nonempty)"; exit 0; }
+  case "$N" in ''|*[!0-9]*) echo "ERROR: invalid prune result"; exit 0;; esac
+  if [ "$N" -gt 0 ]; then
+    cp "$BASE/countries.json" "$BASE/countries.before-prune.new" && mv "$BASE/countries.before-prune.new" "$BASE/countries.before-prune.json" && mv "$RUN/pruned.json" "$BASE/countries.json" || { echo "ERROR: catalog update failed"; exit 0; }
+  fi
+  echo "PRUNED $N"
+  exit 0 ;;
+scan-worker)
+  [ -d "$RUN" ] || exit 1
+  SLOT="${2:-}"
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || exit 1
+  printf '%s\n' "$$" > "$RUN/pid" ;;
 refresh-list)
   [ -x "$BASE/catalog-tool" ] || { echo "ERROR: catalog helper missing"; exit 0; }
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
@@ -126,6 +162,71 @@ IFACE=$(printf '%s\n' "$DEFAULT" | awk '{for(i=1;i<NF;i++)if($i=="dev")print $(i
 [ -z "$(ip -4 route show exact 128.0.0.0/1)" ] || die "existing split route"
 # Explicitly check local proxy ports before any route change.
 if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "proxy port occupied"; fi
+# Health scans use the same WARP -> VLESS chain as normal connections,
+# but never create a TUN or change the TV's routing table.
+if [ "$1" = scan-worker ]; then
+  [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
+  TOTAL=$("$BASE/catalog-tool" scan-prepare "$BASE/countries.json" "$SLOT" "$BASE/health.tsv" "$RUN") || die "no servers to scan"
+  case "$TOTAL" in ''|*[!0-9]*) die "invalid scan count";; esac
+  [ "$TOTAL" -ge 1 ] && [ "$TOTAL" -le 20 ] || die "invalid scan count"
+  DONE=0
+  say "SCANNING $SLOT $DONE $TOTAL"
+  ./aether --masque --peer "$PEER:500" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" > aether.log 2>&1 &
+  A=$!
+  sleep 15
+  check_stop
+  TRACE=https://www.cloudflare.com/cdn-cgi/trace
+  entry_probe() {
+    kill -0 "$A" 2>/dev/null || return 1
+    E=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 10 "$TRACE") || return 1
+    printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
+    ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+    [ -n "$ENTRY" ]
+  }
+  entry_probe || die "WARP entry unavailable; no servers marked failed"
+  probe_candidate() {
+    ./xray run -test -c "$C" > xray.log 2>&1 || return 1
+    ./xray run -c "$C" >> xray.log 2>&1 &
+    X=$!
+    sleep 2
+    DATA=""
+    if kill -0 "$X" 2>/dev/null; then
+      DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 -w '\n%{time_total}\n' "$TRACE") || DATA=""
+    fi
+    kill "$X" 2>/dev/null || true
+    wait "$X" 2>/dev/null || true
+    X=""
+    EXIT_IP=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+    EXIT_LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+    MS=$(printf '%s\n' "$DATA" | tail -n 1 | awk '/^[0-9]+\.[0-9]+$/ {n=int($1*1000+0.5);if(n<1)n=1;if(n<=30000)print n}')
+    [ -n "$EXIT_IP" ] && [ "$EXIT_IP" != "$ENTRY" ] && [ "$EXIT_LOC" = "$WANT" ] && [ -n "$MS" ]
+  }
+  for C in "$RUN"/candidate-*.json; do
+    check_stop
+    [ -s "$C" ] || continue
+    read -r WANT ID < "${C%.json}.meta" || die "invalid candidate"
+    [ "$WANT" = "$SLOT" ] || die "invalid candidate country"
+    printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
+    if probe_candidate; then RESULT=OK
+    else
+      check_stop
+      entry_probe || die "WARP entry lost; scan interrupted without marking current server failed"
+      if probe_candidate; then RESULT=OK
+      else
+        check_stop
+        entry_probe || die "WARP entry lost; scan interrupted without marking current server failed"
+        RESULT=FAIL; MS=0
+      fi
+    fi
+    check_stop
+    AT=$(date +%s)
+    case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
+    printf '%s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" >> "$BASE/health.tsv" || die "cannot save result"
+    DONE=$((DONE+1))
+    say "SCANNING $SLOT $DONE $TOTAL"
+  done
+  exit 0
+fi
 # WARP-only remains a separate explicit choice.
 if [ "$SLOT" = 00 ]; then
 cat > "$RUN/candidate-0.json" <<'JSON'
