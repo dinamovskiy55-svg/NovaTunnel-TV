@@ -25,6 +25,7 @@ jobs:
           python3 scripts/icons.py
           python3 -c 'from pathlib import Path; s=Path("app/index.html").read_text(); Path("/tmp/nova-ui.js").write_text(s.split("<script>")[1].split("</script>")[0])'
           node --check /tmp/nova-ui.js
+          node scripts/test_catalog_ui.js
           python3 -m json.tool app/appinfo.json >/dev/null
       - name: Test and build country catalog helper
         run: |
@@ -39,13 +40,13 @@ jobs:
         run: |
           mkdir -p dist
           ares-package --no-minify -o dist app
-          test -s dist/com.novatunnel.tv_0.5.1_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.5.1_all.ipk
+          test -s dist/com.novatunnel.tv_0.5.2_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.5.2_all.ipk
           cp controller.sh scripts/import_profiles.py dist/
           (cd dist && sha256sum *.ipk controller.sh import_profiles.py catalog-tool > SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.5.1-alpha
+          name: NovaTunnel-TV-0.5.2-alpha
           path: dist/
           if-no-files-found: error
