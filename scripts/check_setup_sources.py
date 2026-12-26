@@ -11,7 +11,7 @@ import zipfile
 
 source=pathlib.Path("scripts/setup_bundled.sh").read_text()
 assets=[shlex.split(line)[1:] for line in source.splitlines() if line.startswith("fetch ")]
-assert len(assets)==3
+assert len(assets)==6
 with tempfile.TemporaryDirectory() as d:
     for url,name,expected in assets:
         path=pathlib.Path(d)/name
@@ -28,5 +28,7 @@ with tempfile.TemporaryDirectory() as d:
                 data=t.extractfile(member).read(64)
         else:
             with path.open("rb") as f: data=f.read(64)
-        assert data[:6]==b"\x7fELF\x02\x01" and int.from_bytes(data[18:20],"little")==183, "Not an ARM64 ELF: "+name
+        arm32=any(s in url for s in ("arm32","armv7"))
+        expected_class, expected_machine=(1,40) if arm32 else (2,183)
+        assert data[:4]==b"\x7fELF" and data[4:6]==bytes([expected_class,1]) and int.from_bytes(data[18:20],"little")==expected_machine, "Wrong ELF architecture: "+url
         print("Verified",name,expected)
