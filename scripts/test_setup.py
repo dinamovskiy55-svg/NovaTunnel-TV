@@ -68,6 +68,7 @@ curl(){
   case "$*" in
     *'cdn-cgi/trace'*) [ -s "$W/aether-masque.toml" ] && printf 'warp=on\\n';;
     *) for arg in "$@"; do case "$arg" in *Xray-linux-arm64-v8a.zip|*Xray-linux-arm32-v7a.zip) name=xray.zip;; *aether-linux-aarch64-musl.tar.gz|*aether-linux-armv7-musl.tar.gz) name=aether.tar.gz;; *hev-socks5-tunnel-linux-arm64|*hev-socks5-tunnel-linux-arm32) name=hev;; esac; done
+       case "$name" in aether.tar.gz) [ ! -e "$W/xray.zip" ] || return 99;; hev) [ ! -e "$W/aether.tar.gz" ] || return 99;; esac
        cp "$FIXTURES/$name" "$W/$name";;
   esac
 }
@@ -75,11 +76,12 @@ curl(){
             mocks=mocks.replace("echo aarch64","echo "+arch)
             if mode=="warp": mocks=mocks.replace("&& printf 'warp=on\\n'","&& false") + "\nsleep(){ :; }\n"
             if mode=="space": mocks=mocks.replace("999998","30000")
+            if mode=="small": mocks=mocks.replace("999998","40960")
             if mode=="route": mocks=mocks.replace("*) return 0;;","*) echo '0.0.0.0/1 dev novatvtest';;")
             shell=shell.replace("export PATH","export PATH\nFIXTURES="+shlex.quote(str(files))+"\n"+mocks)
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=20)
             names=("xray","aether","hev","catalog-tool","controller.sh","aether-masque.toml")
-            if mode=="ok":
+            if mode in ("ok","small"):
                 self.assertEqual(p.returncode,0,p.stdout+p.stderr)
                 for f in names: self.assertTrue((base/f).is_file(),f)
                 self.assertEqual((base/"aether-masque.toml").read_text(),"private test identity\n")
@@ -101,11 +103,12 @@ curl(){
             probe=PROBE.replace("BASE=/var/lib/novatunnel-tv","BASE="+shlex.quote(str(base)))
             probe=probe.replace("RUN=\"$BASE/run\"","RUN=\"$BASE/run\"\nid(){ echo 0; }")
             out=subprocess.run(["sh","-c",probe,"sh","status"],capture_output=True,text=True,check=True).stdout.strip()
-            if mode=="ok": self.assertEqual(out,"OFF")
+            if mode in ("ok","small"): self.assertEqual(out,"OFF")
             elif mode in ("hash","warp","route","space"): self.assertTrue(out.startswith("SETUP_ERROR:"),out)
 
     def test_fresh_setup(self): self.run_case("ok")
     def test_armv7_setup(self): self.run_case("ok","armv7l")
+    def test_small_partition(self): self.run_case("small","armv7l")
     def test_low_space(self): self.run_case("space")
     def test_checksum_failure(self): self.run_case("hash")
     def test_preserve_identity(self): self.run_case("existing")
