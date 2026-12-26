@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.6.3: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.6.4: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -16,11 +16,11 @@ say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 version)
-  echo 0.6.3
+  echo 0.6.4
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.6.3'
+  echo 'BACKEND|0.6.4'
   echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
@@ -109,9 +109,16 @@ start|start-long)
   LEASE=120
   [ "$1" != start-long ] || LEASE=0
   SLOT="${2:-00}"
+  PIN="${3:-}"
   valid_slot "$SLOT" || { echo "ERROR: invalid server slot"; exit 0; }
+  if [ -n "$PIN" ]; then
+    [ "$1" = start-long ] && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && printf '%s\n' "$PIN" | grep -Eq '^[0-9a-f]{10}$' || { echo "ERROR: invalid manual selection"; exit 0; }
+  fi
   if [ "$SLOT" != 00 ] && [ ! -s "$BASE/countries.json" ]; then echo "ERROR: server missing"; exit 0; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop or inspect current session"; exit 0; fi
+  if [ -n "$PIN" ]; then
+    printf '%s\n' "$PIN" > "$RUN/pin" || { rm -f "$RUN/pin"; rmdir "$RUN"; echo "ERROR: cannot save selection"; exit 0; }
+  fi
   say STARTING
   if [ "$LEASE" = 0 ]; then
     nohup /bin/sh "$SELF" supervisor "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
@@ -128,7 +135,7 @@ supervisor)
   RESULT="ERROR: recovery supervisor stopped"
   finish_supervisor() {
     printf '%s\n' "$RESULT" > "$BASE/last-state"
-    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed" "$RUN/pin"
     rmdir "$RUN" || true
   }
   trap finish_supervisor EXIT
@@ -156,7 +163,7 @@ supervisor)
       case "$NOW:$SINCE" in *[!0-9:]*|:*|*:) ;; *) if [ "$((NOW-SINCE))" -ge 300 ]; then RETRIES=0; rm -f "$RUN/avoid"; if [ -s "$RUN/last-failed" ]; then cp "$RUN/last-failed" "$RUN/avoid"; fi; fi;; esac
     fi
     RETRIES=$((RETRIES+1))
-    if [ "$RETRIES" -gt 3 ]; then RESULT="ERROR: automatic reconnect exhausted"; break; fi
+    if [ "$RETRIES" -gt 3 ]; then if [ -f "$RUN/pin" ]; then RESULT="ERROR: selected server unavailable; choose another or automatic"; else RESULT="ERROR: automatic reconnect exhausted"; fi; break; fi
     DELAY=$((RETRIES*10))
     say "RECONNECTING $RETRIES 3"
     while [ "$DELAY" -gt 0 ] && [ ! -f "$RUN/stop" ]; do sleep 1; DELAY=$((DELAY-1)); done
@@ -373,7 +380,12 @@ cat > "$RUN/candidate-0.json" <<'JSON'
 JSON
 else
   [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
-  "$BASE/catalog-tool" prepare "$BASE/countries.json" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" || die "no compatible servers for country"
+  if [ -f "$RUN/pin" ]; then
+    read -r PIN < "$RUN/pin" || die "manual server selection unreadable"
+    "$BASE/catalog-tool" prepare "$BASE/countries.json" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" "$PIN" || die "selected server missing or ambiguous; choose another or automatic"
+  else
+    "$BASE/catalog-tool" prepare "$BASE/countries.json" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" || die "no compatible servers for country"
+  fi
 fi
 cat > "$BASE/hev.yml" <<'YAML'
 tunnel:
@@ -428,7 +440,7 @@ for C in "$RUN"/candidate-*.json; do
   X=""
   avoid_candidate
 done
-[ -n "$FOUND" ] || retry "no tested exit succeeded"
+[ -n "$FOUND" ] || { if [ -f "$RUN/pin" ]; then retry "selected server unavailable"; else retry "no tested exit succeeded"; fi; }
 check_stop
 ./hev hev.yml > hev.log 2>&1 &
 H=$!
@@ -505,7 +517,10 @@ while :; do
     fi
     check_stop
   fi
-  if [ "$MISSES" -eq 0 ]; then say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT"; fi
+  if [ "$MISSES" -eq 0 ]; then
+    SHORT="-"; if [ -n "$ID" ]; then SHORT=$(printf '%.10s' "$ID"); fi
+    say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT $SHORT"
+  fi
   sleep 2
 done
 exit 0
