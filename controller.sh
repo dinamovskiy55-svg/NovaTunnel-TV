@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.6.2: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.6.3: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -16,11 +16,11 @@ say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 case "${1:-status}" in
 version)
-  echo 0.6.2
+  echo 0.6.3
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.6.2'
+  echo 'BACKEND|0.6.3'
   echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
@@ -28,7 +28,7 @@ health)
   SLOT="${2:-}"
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
   [ -s "$BASE/countries.json" ] || { echo "ERROR: catalog missing"; exit 0; }
-  "$BASE/catalog-tool" health "$BASE/countries.json" "$SLOT" "$BASE/health.tsv" || echo "ERROR: health list unavailable"
+  "$BASE/catalog-tool" health "$BASE/countries.json" "$SLOT" "$BASE/health-v2.tsv" || echo "ERROR: health list unavailable"
   exit 0 ;;
 scan)
   SLOT="${2:-}"
@@ -47,7 +47,7 @@ prune)
   printf '%s\n' "$$" > "$RUN/pid"
   trap 'rm -f "$RUN/pruned.json" "$RUN/state" "$RUN/pid" "$RUN/stop" "$RUN/state.tmp"; rmdir "$RUN" 2>/dev/null || true' EXIT
   trap 'exit 1' INT TERM HUP
-  N=$("$BASE/catalog-tool" prune "$BASE/countries.json" "$SLOT" "$BASE/health.tsv" "$RUN/pruned.json") || { echo "ERROR: cannot prune (catalog must remain nonempty)"; exit 0; }
+  N=$("$BASE/catalog-tool" prune "$BASE/countries.json" "$SLOT" "$BASE/health-v2.tsv" "$RUN/pruned.json") || { echo "ERROR: cannot prune (catalog must remain nonempty)"; exit 0; }
   case "$N" in ''|*[!0-9]*) echo "ERROR: invalid prune result"; exit 0;; esac
   if [ "$N" -gt 0 ]; then
     cp "$BASE/countries.json" "$BASE/countries.before-prune.new" && mv "$BASE/countries.before-prune.new" "$BASE/countries.before-prune.json" && mv "$RUN/pruned.json" "$BASE/countries.json" || { echo "ERROR: catalog update failed"; exit 0; }
@@ -238,7 +238,7 @@ if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit
 # but never create a TUN or change the TV's routing table.
 if [ "$1" = scan-worker ]; then
   [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
-  TOTAL=$("$BASE/catalog-tool" scan-prepare "$BASE/countries.json" "$SLOT" "$BASE/health.tsv" "$RUN") || die "no servers to scan"
+  TOTAL=$("$BASE/catalog-tool" scan-prepare "$BASE/countries.json" "$SLOT" "$BASE/health-v2.tsv" "$RUN") || die "no servers to scan"
   case "$TOTAL" in ''|*[!0-9]*) die "invalid scan count";; esac
   [ "$TOTAL" -ge 1 ] && [ "$TOTAL" -le 20 ] || die "invalid scan count"
   DONE=0
@@ -248,30 +248,96 @@ if [ "$1" = scan-worker ]; then
   sleep 15
   check_stop
   TRACE=https://www.cloudflare.com/cdn-cgi/trace
+  GOOGLE=https://connectivitycheck.gstatic.com/generate_204
+  MOZILLA=https://detectportal.firefox.com/success.txt
+  # Each request uses the explicit SOCKS chain and normal certificate validation.
+  # No redirect, no cached page, bounded response size and timeout.
+  fetch_probe() {
+    curl -4fsS --noproxy "" --socks5-hostname "127.0.0.1:$1" --max-time 8 --max-filesize 65536 -H 'Cache-Control: no-cache' -w '\n%{http_code} %{time_total}\n' "$2"
+  }
+  read_probe() {
+    META=$(printf '%s\n' "$1" | tail -n 1)
+    CODE=$(printf '%s\n' "$META" | awk '{print $1}')
+    LATENCY=$(printf '%s\n' "$META" | awk '$2 ~ /^[0-9]+\.[0-9]+$/ {n=int($2*1000+0.5);if(n<1)n=1;if(n<=30000)print n}')
+    [ -n "$LATENCY" ]
+  }
+  trace_fields() {
+    PROBE_IP=$(printf '%s\n' "$1" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+    PROBE_LOC=$(printf '%s\n' "$1" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+    [ -n "$PROBE_IP" ] && [ -n "$PROBE_LOC" ]
+  }
   entry_probe() {
     kill -0 "$A" 2>/dev/null || return 1
-    E=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 10 "$TRACE") || return 1
+    E=$(fetch_probe 1819 "$TRACE") || return 1
+    read_probe "$E" && [ "$CODE" = 200 ] && trace_fields "$E" || return 1
     printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
-    ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
-    [ -n "$ENTRY" ]
+    ENTRY="$PROBE_IP"
+  }
+  google_probe() {
+    G=$(fetch_probe "$1" "$GOOGLE") || return 1
+    read_probe "$G" && [ "$CODE" = 204 ]
+  }
+  mozilla_probe() {
+    M=$(fetch_probe "$1" "$MOZILLA") || return 1
+    read_probe "$M" && [ "$CODE" = 200 ] && [ "$(printf '%s\n' "$M" | sed '$d' | tr -d '\r\n')" = success ]
+  }
+  # Negative results require a healthy reference path to all three endpoints.
+  reference_all() {
+    check_stop
+    entry_probe || return 1
+    check_stop
+    google_probe 1819 || return 1
+    check_stop
+    mozilla_probe 1819
   }
   entry_probe || die "WARP entry unavailable; no servers marked failed"
-  probe_candidate() {
+  add_hit() {
+    HITS=$((HITS+1))
+    TIMES="$TIMES $LATENCY"
+  }
+  # Two independent Xray starts, not just repeated requests on one session.
+  probe_round() {
+    ROUND_GEO=0; ROUND_WEB=0
+    check_stop
     ./xray run -test -c "$C" > xray.log 2>&1 || return 1
     ./xray run -c "$C" >> xray.log 2>&1 &
     X=$!
     sleep 2
-    DATA=""
+    check_stop
     if kill -0 "$X" 2>/dev/null; then
-      DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 -w '\n%{time_total}\n' "$TRACE") || DATA=""
+      TRIES=$((TRIES+1))
+      D=$(fetch_probe 18792 "$TRACE") || D=""
+      if read_probe "$D" && [ "$CODE" = 200 ] && trace_fields "$D"; then
+        add_hit
+        if [ "$PROBE_IP" != "$ENTRY" ] && [ "$PROBE_LOC" = "$WANT" ]; then ROUND_GEO=1; fi
+      fi
+      check_stop
+      TRIES=$((TRIES+1))
+      if google_probe 18792; then add_hit; ROUND_WEB=1; fi
+      check_stop
+      TRIES=$((TRIES+1))
+      if mozilla_probe 18792; then add_hit; ROUND_WEB=1; fi
+      if ! kill -0 "$X" 2>/dev/null; then LOCAL_ERROR=1; fi
+    else
+      LOCAL_ERROR=1
     fi
     kill "$X" 2>/dev/null || true
     wait "$X" 2>/dev/null || true
     X=""
-    EXIT_IP=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
-    EXIT_LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
-    MS=$(printf '%s\n' "$DATA" | tail -n 1 | awk '/^[0-9]+\.[0-9]+$/ {n=int($1*1000+0.5);if(n<1)n=1;if(n<=30000)print n}')
-    [ -n "$EXIT_IP" ] && [ "$EXIT_IP" != "$ENTRY" ] && [ "$EXIT_LOC" = "$WANT" ] && [ -n "$MS" ]
+    if [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then GOOD_ROUNDS=$((GOOD_ROUNDS+1)); fi
+    return 0
+  }
+  classify_scan() {
+    RESULT=PARTIAL
+    if [ "$GOOD_ROUNDS" -eq 2 ] && [ "$LOCAL_ERROR" -eq 0 ]; then
+      RESULT=OK
+    elif [ "$HITS" -eq 0 ] && [ "$TRIES" -eq 6 ] && [ "$LOCAL_ERROR" -eq 0 ] && [ "$BEFORE" = 1 ] && [ "$AFTER" = 1 ]; then
+      RESULT=FAIL
+    fi
+    MS=0
+    if [ "$HITS" -gt 0 ]; then
+      MS=$(printf '%s\n' $TIMES | sort -n | awk '{a[NR]=$1} END{if(NR%2)print a[(NR+1)/2];else print int((a[NR/2]+a[NR/2+1])/2+0.5)}')
+    fi
   }
   for C in "$RUN"/candidate-*.json; do
     check_stop
@@ -279,21 +345,22 @@ if [ "$1" = scan-worker ]; then
     read -r WANT ID < "${C%.json}.meta" || die "invalid candidate"
     [ "$WANT" = "$SLOT" ] || die "invalid candidate country"
     printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
-    if probe_candidate; then RESULT=OK
-    else
-      check_stop
-      entry_probe || die "WARP entry lost; scan interrupted without marking current server failed"
-      if probe_candidate; then RESULT=OK
-      else
-        check_stop
-        entry_probe || die "WARP entry lost; scan interrupted without marking current server failed"
-        RESULT=FAIL; MS=0
-      fi
+    BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; TIMES=""
+    if reference_all; then BEFORE=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
+    probe_round || LOCAL_ERROR=1
+    check_stop
+    entry_probe || die "WARP entry lost; scan interrupted"
+    probe_round || LOCAL_ERROR=1
+    check_stop
+    # Never label a relay dead when the shared reference path is unavailable.
+    if [ "$HITS" -eq 0 ] && [ "$BEFORE" = 1 ]; then
+      if reference_all; then AFTER=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
     fi
+    classify_scan
     check_stop
     AT=$(date +%s)
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
-    printf '%s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" >> "$BASE/health.tsv" || die "cannot save result"
+    printf '%s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" >> "$BASE/health-v2.tsv" || die "cannot save result"
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"
   done
