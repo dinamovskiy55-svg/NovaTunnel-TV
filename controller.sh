@@ -53,7 +53,7 @@ die() { FAIL="ERROR: $*"; exit 1; }
 check_stop() { [ ! -f "$RUN/stop" ] || exit 0; }
 cd "$BASE" || die "controller directory unavailable"
 for f in xray aether hev; do [ -x "$BASE/$f" ] || die "$f missing"; done
-[ -s "$BASE/aether.toml" ] || die "WARP identity missing"
+[ -s "$BASE/aether-masque.toml" ] || die "MASQUE identity missing"
 [ "$(uname -m)" = aarch64 ] || die "unsupported architecture"
 [ -c /dev/net/tun ] || die "TUN missing"
 [ -x /usr/bin/nohup ] || die "nohup missing"
@@ -86,7 +86,7 @@ YAML
 ./xray run -test -c chain.json > xray.log 2>&1 || die "Xray config rejected"
 ip route add "$PEER/32" via "$GW" dev "$IFACE" || die "peer route failed"
 P=1
-./aether --masque --peer "$PEER:500" --tls-verify --bind 127.0.0.1:1819 --config "$BASE/aether.toml" > aether.log 2>&1 &
+./aether --masque --peer "$PEER:500" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" > aether.log 2>&1 &
 A=$!
 sleep 15
 check_stop
