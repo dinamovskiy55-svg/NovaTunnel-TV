@@ -34,3 +34,6 @@ The connection card offers two explicit HTTPS download modes: quick (2 parallel 
 
 ## 0.7.2: experimental ARMv7 compatibility
 The Homebrew IPK includes both ARM64 and ARMv7 catalog helpers. On first setup and bundled upgrades it chooses the helper using uname -m and checks its pinned SHA256. Fresh setup uses the matching official Xray, Aether musl and Hev release assets. ARMv7 remains experimental: old webOS kernel, TLS libraries, curl/ip/BusyBox, TUN and the root Homebrew service must be compatible. No universal webOS 3.9 guarantee. Ethernet remains required. The standalone SSH installer remains ARM64-only; use the in-app installer for ARMv7. Existing credentials and health data are preserved on normal upgrades.
+
+## 0.7.3: low-space installer
+The fixed 200 MiB requirement is replaced with architecture-specific measured peak space plus a 32 MiB reserve and 4 MiB setup margin. Archives are deleted immediately after extraction. Errors show available and required MiB; catalog downloads/output are bounded by available space. The installation partition is unchanged; old TV compatibility still requires hardware testing.
