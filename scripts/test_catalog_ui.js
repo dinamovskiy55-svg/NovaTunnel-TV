@@ -10,12 +10,12 @@ function scenario(initial,status='OFF',result='OFF',legacy=false){
  function Bridge(){this.call=(uri,payload)=>{
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
- if(action==='catalog')out=listing+(legacy?'':'\nBACKEND|0.6.2');
+ if(action==='catalog')out=listing+(legacy?'':'\nBACKEND|0.6.3');
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
  else if(action==='status')out=phase;
  else if(action==='refresh-list'){out='REFRESHING';phase=result;if(result==='OFF')listing='00|0\nUA|5\nRU|4';}
  else if(action==='start-long 00'){out='STARTING';phase='ON_IPV4 U32 DE FRA 104.28.1.1 00';}
- else if(action==='health UA'){out='HEALTH|UA|1|1|1\nROW|0123456789|OK|120\nROW|012345678a|NEW|0\nROW|012345678b|FAIL|0';}
+ else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|6|6\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6';}
  else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
  else if(action==='prune UA'){out='PRUNED 1';phase='OFF';}
  else if(action==='stop'){out='STOP_REQUESTED';phase='OFF';}
@@ -33,7 +33,7 @@ s=scenario('00|0\nUA|5');assert.deepEqual(s.calls,['catalog','status']);s.click(
 s=scenario('00|0','ON_IPV4 U32 DE FRA 104.28.1.1 00');assert.deepEqual(s.calls,['catalog','status']);s.click();assert.ok(!s.calls.includes('refresh-list'));
 s=scenario('00|0','OFF','ERROR: list download or parse failed');s.step();s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.equal(s.elements.state.textContent,'Ошибка');
 s=scenario('00|0\nUA|5');s.connect();assert.ok(s.calls.includes('start-long 00'));s.step();assert.equal(s.elements.state.textContent,'Подключено');assert.equal(s.elements.detail.textContent,'');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');assert.equal(s.elements.long.disabled,false);
-s=scenario('00|0\nHEALTH|1\nUA|3');assert.equal(s.elements.manage.disabled,false);s.elements.manage.onclick();s.step();assert.match(s.elements.healthSummary.textContent,/Рабочие: 1/);s.elements.scan.onclick();s.step();assert.ok(s.calls.includes('scan UA'));assert.equal(s.elements.prune.disabled,true);s.step();assert.equal(s.elements.prune.disabled,false);s.elements.prune.onclick();assert.ok(!s.calls.includes('prune UA'));s.elements.prune.onclick();s.step();assert.ok(s.calls.includes('prune UA'));
+s=scenario('00|0\nHEALTH|1\nUA|3');assert.equal(s.elements.manage.disabled,false);s.elements.manage.onclick();s.step();assert.match(s.elements.healthSummary.textContent,/Рабочие: 1 · сомнительные: 1 · недоступные: 1/);s.elements.filterPartial.onclick();assert.equal(s.elements.filterPartial.className,'filterActive');s.elements.scan.onclick();s.step();assert.ok(s.calls.includes('scan UA'));assert.equal(s.elements.prune.disabled,true);s.step();assert.equal(s.elements.prune.disabled,false);s.elements.prune.onclick();assert.ok(!s.calls.includes('prune UA'));s.elements.prune.onclick();s.step();assert.ok(s.calls.includes('prune UA'));
 s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00');s.setPhase('DEGRADED 1 3');s.step();assert.equal(s.elements.state.textContent,'Нестабильное соединение');assert.equal(s.elements.publicIP.textContent,'—');assert.equal(s.elements.stop.disabled,false);s.setPhase('RECONNECTING 2 3');s.step();assert.equal(s.elements.state.textContent,'Переподключение…');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');
 s=scenario('00|0\nUA|5','OFF','OFF',true);assert.equal(s.elements.long.disabled,true);assert.equal(s.elements.upgrade.disabled,false);s.elements.upgrade.onclick();s.step();assert.ok(s.calls.includes('upgrade-bundled'));assert.equal(s.elements.long.disabled,false);assert.equal(s.elements.upgrade.hidden,true);assert.match(s.elements.upgradeNote.textContent,/Компоненты обновлены/);
 s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00','OFF',true);assert.equal(s.elements.upgrade.disabled,true);
