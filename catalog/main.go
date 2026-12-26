@@ -52,7 +52,7 @@ func main(){
  p:=read(a[2]);candidates:=[]Profile{};for _,x:=range p{if a[3]=="AA"||x.Country==a[3]{candidates=append(candidates,x)}};if len(candidates)==0{fail()}
  if len(a)==7 {picked,ok:=pickManual(candidates,a[3],a[6]);if !ok{fail()};writeCandidates([]Profile{picked},a[4]);return}
  rand.New(rand.NewSource(time.Now().UnixNano())).Shuffle(len(candidates),func(i,j int){candidates[i],candidates[j]=candidates[j],candidates[i]})
- prev,_:=os.ReadFile(a[5]);rankCandidates(candidates,readHealth(filepath.Join(filepath.Dir(a[2]),"health-v2.tsv")),strings.TrimSpace(string(prev)),time.Now().Unix())
+ prev,_:=os.ReadFile(a[5]);hp:=filepath.Join(filepath.Dir(a[2]),"health-v2.tsv");now:=time.Now().Unix();rankHistory(candidates,readHealth(hp),healthHistory(hp,now),strings.TrimSpace(string(prev)),now)
  avoid,_:=os.ReadFile(filepath.Join(a[4],"avoid")); candidates=deferAvoided(candidates,strings.Fields(string(avoid)))
  if len(candidates)>6{candidates=candidates[:6]}
  writeCandidates(candidates,a[4])
