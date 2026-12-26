@@ -34,3 +34,14 @@ func TestMultiProbeRanking(t *testing.T){
  rankCandidates(p,h,"",now);if p[0].ID!="full"||p[1].ID!="fast"||p[2].ID!="partial"||p[4].ID!="bad"{t.Fatal(p)}
  for i:=range p{p[i].Country="UA"};got,n:=pruneFailed(p,h,"UA",now);if n!=1||len(got)!=4||got[2].ID!="partial"{t.Fatal(got,n)}
 }
+
+func TestPickManual(t *testing.T){
+ a:="0123456789aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ b:="0123456789bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ p:=[]Profile{{Country:"UA",ID:a},{Country:"RU",ID:b}}
+ got,ok:=pickManual(p,"UA","0123456789");if !ok||got.ID!=a{t.Fatal(got,ok)}
+ for _,x:=range []string{"AA","00","DE"}{if _,ok:=pickManual(p,x,"0123456789");ok{t.Fatal(x)}}
+ if _,ok:=pickManual(p,"UA","bad");ok{t.Fatal("invalid id")}
+ if _,ok:=pickManual(p,"UA","9876543210");ok{t.Fatal("missing id")}
+ p=append(p,Profile{Country:"UA",ID:b});if _,ok:=pickManual(p,"UA","0123456789");ok{t.Fatal("ambiguous id")}
+}
