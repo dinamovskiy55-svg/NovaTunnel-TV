@@ -39,13 +39,13 @@ jobs:
         run: |
           mkdir -p dist
           ares-package --no-minify -o dist app
-          test -s dist/com.novatunnel.tv_0.5.0_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.5.0_all.ipk
+          test -s dist/com.novatunnel.tv_0.5.1_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.5.1_all.ipk
           cp controller.sh scripts/import_profiles.py dist/
           (cd dist && sha256sum *.ipk controller.sh import_profiles.py catalog-tool > SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.5-alpha
+          name: NovaTunnel-TV-0.5.1-alpha
           path: dist/
           if-no-files-found: error
