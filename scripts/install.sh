@@ -5,7 +5,7 @@ umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 BASE=/var/lib/novatunnel-tv
-IPK=com.novatunnel.tv_0.5.2_all.ipk
+IPK=com.novatunnel.tv_0.5.3_all.ipk
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "Run on the rooted TV via SSH"
 [ "$(uname -m)" = aarch64 ] || die "Only ARM64 is supported"
