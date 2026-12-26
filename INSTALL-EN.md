@@ -34,3 +34,5 @@ For existing installations, stop VPN, update IPK via Homebrew and press Update c
 
 ## Fresh installation via Homebrew (0.6.5)
 On an already rooted ARM64 LG TV with Ethernet, TUN and a working root Homebrew service, add https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json, install NovaTunnel TV, launch it and press Install VPN. Internet access and at least 200 MB free space are required. The installer downloads pinned upstream cores, verifies SHA256 and registers a local WARP identity. Existing installations use Update components instead; keys are preserved. Fresh-TV setup is not yet hardware-tested. Do not remove working credentials just to test it. Interrupted or partial installations may need manual recovery. The SSH installation above remains a fallback.
+
+0.7.0: update via Homebrew and press Update components while disconnected. Tools offers a 5 MB HTTPS download measurement, TUN traffic, app shortcuts and opt-in automation on app opening. Relay favorites, manual speed sorting, seven-day scan history and failure reasons are available. No boot autostart, Wi-Fi, per-app routing, kill switch or DNS/IPv6 enforcement.
