@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.6.0: country health scan and latency-ranked selection.
+# NovaTunnel TV 0.6.1: bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -109,8 +109,54 @@ start|start-long)
   if [ "$SLOT" != 00 ] && [ ! -s "$BASE/countries.json" ]; then echo "ERROR: server missing"; exit 0; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop or inspect current session"; exit 0; fi
   say STARTING
-  nohup /bin/sh "$SELF" worker "$LEASE" "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
+  if [ "$LEASE" = 0 ]; then
+    nohup /bin/sh "$SELF" supervisor "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
+  else
+    nohup /bin/sh "$SELF" worker "$LEASE" "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
+  fi
   echo STARTING
+  exit 0 ;;
+supervisor)
+  [ -d "$RUN" ] || exit 1
+  SLOT="$2"
+  valid_slot "$SLOT" || exit 1
+  printf '%s\n' "$$" > "$RUN/pid"
+  RESULT="ERROR: recovery supervisor stopped"
+  finish_supervisor() {
+    printf '%s\n' "$RESULT" > "$BASE/last-state"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid"
+    rmdir "$RUN" || true
+  }
+  trap finish_supervisor EXIT
+  trap 'touch "$RUN/stop"' INT TERM HUP
+  RETRIES=0
+  while :; do
+    if [ -f "$RUN/stop" ]; then RESULT=OFF; break; fi
+    rm -f "$RUN/session-result" "$RUN/healthy-since"
+    /bin/sh "$SELF" worker 0 "$SLOT" supervised &
+    CHILD=$!
+    # Signal-interrupted waits must not release the session lock early.
+    while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD" 2>/dev/null || true; done
+    wait "$CHILD" 2>/dev/null || true
+    if [ ! -s "$RUN/session-result" ]; then RESULT="ERROR: worker ended without cleanup; inspect routes"; break; fi
+    read -r RESULT < "$RUN/session-result"
+    case "$RESULT" in
+      "RETRY: "*) ;;
+      *) break;;
+    esac
+    # Worker finished network cleanup before requesting a retry.
+    if [ -f "$RUN/stop" ]; then RESULT=OFF; break; fi
+    if [ -s "$RUN/healthy-since" ]; then
+      read -r SINCE < "$RUN/healthy-since"
+      NOW=$(awk '{print int($1)}' /proc/uptime)
+      case "$NOW:$SINCE" in *[!0-9:]*|:*|*:) ;; *) if [ "$((NOW-SINCE))" -ge 300 ]; then RETRIES=0; rm -f "$RUN/avoid"; fi;; esac
+    fi
+    RETRIES=$((RETRIES+1))
+    if [ "$RETRIES" -gt 3 ]; then RESULT="ERROR: automatic reconnect exhausted"; break; fi
+    DELAY=$((RETRIES*10))
+    say "RECONNECTING $RETRIES 3"
+    while [ "$DELAY" -gt 0 ] && [ ! -f "$RUN/stop" ]; do sleep 1; DELAY=$((DELAY-1)); done
+  done
   exit 0 ;;
 worker)
   LEASE="${2:-120}"
@@ -118,30 +164,50 @@ worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${3:-00}"
   valid_slot "$SLOT" || exit 1
-  printf '%s\n' "$$" > "$RUN/pid" ;;
+  if [ "${4:-}" != supervised ]; then printf '%s\n' "$$" > "$RUN/pid"; fi ;;
 *) echo "ERROR: unknown action"; exit 1 ;;
 esac
 A="" X="" H="" P="" R1="" R2=""
 FAIL="OFF"
+SUPERVISED=0
+[ "${4:-}" != supervised ] || SUPERVISED=1
+remove_route() {
+  DEST="$1"; shift
+  CURRENT=$(ip -4 route show exact "$DEST") || return 1
+  [ -n "$CURRENT" ] || return 0
+  case " $CURRENT " in *" $* "*) ip route del "$DEST" "$@" ;; *) return 1 ;; esac
+}
 cleanup() {
   trap - EXIT INT TERM HUP
-  [ -z "$R1" ] || ip route del 0.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
-  [ -z "$R2" ] || ip route del 128.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
+  [ -z "$R1" ] || remove_route 0.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
+  [ -z "$R2" ] || remove_route 128.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
   for PID in "$H" "$X" "$A"; do
     [ -z "$PID" ] || kill "$PID" 2>/dev/null || true
   done
   for PID in "$H" "$X" "$A"; do
     [ -z "$PID" ] || wait "$PID" 2>/dev/null || true
   done
-  [ -z "$P" ] || ip route del "$PEER/32" via "$GW" dev "$IFACE" || FAIL="ERROR: peer route cleanup failed"
-  printf '%s\n' "$FAIL" > "$BASE/last-state"
-  # Only known files created by this controller.
-  rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN"/candidate-*.json "$RUN"/candidate-*.meta
-  rmdir "$RUN" || true
+  [ -z "$P" ] || remove_route "$PEER/32" via "$GW" dev "$IFACE" || FAIL="ERROR: peer route cleanup failed"
+  rm -f "$RUN"/candidate-*.json "$RUN"/candidate-*.meta
+  if [ "$SUPERVISED" = 1 ]; then
+    printf '%s\n' "$FAIL" > "$RUN/session-result"
+  else
+    printf '%s\n' "$FAIL" > "$BASE/last-state"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid"
+    rmdir "$RUN" || true
+  fi
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 die() { FAIL="ERROR: $*"; exit 1; }
+retry() {
+  if [ "$SUPERVISED" = 1 ]; then FAIL="RETRY: $*"; else FAIL="ERROR: $*"; fi
+  exit 1
+}
+avoid_candidate() {
+  [ "$SUPERVISED" = 1 ] || return 0
+  if printf '%s\n' "${ID:-}" | grep -Eq '^[0-9a-f]{64}$'; then printf '%s\n' "$ID" >> "$RUN/avoid"; fi
+}
 check_stop() { [ ! -f "$RUN/stop" ] || exit 0; }
 cd "$BASE" || die "controller directory unavailable"
 for f in xray aether hev; do [ -x "$BASE/$f" ] || die "$f missing"; done
@@ -252,12 +318,12 @@ P=1
 A=$!
 sleep 15
 check_stop
-kill -0 "$A" || die "Aether stopped"
+kill -0 "$A" || retry "Aether stopped"
 TRACE=https://www.cloudflare.com/cdn-cgi/trace
-ENTRY_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE") || die "entry WARP unreachable"
-printf '%s\n' "$ENTRY_DATA" | grep -q '^warp=on$' || die "entry WARP proof failed"
+ENTRY_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE") || retry "entry WARP unreachable"
+printf '%s\n' "$ENTRY_DATA" | grep -q '^warp=on$' || retry "entry WARP proof failed"
 ENTRY=$(printf '%s\n' "$ENTRY_DATA" | grep '^ip=' | head -n 1 | cut -d= -f2)
-[ -n "$ENTRY" ] || die "entry IP missing"
+[ -n "$ENTRY" ] || retry "entry IP missing"
 FOUND="" WANT="" ID=""
 for C in "$RUN"/candidate-*.json; do
   check_stop
@@ -267,7 +333,7 @@ for C in "$RUN"/candidate-*.json; do
     read -r WANT ID < "${C%.json}.meta" || continue
     valid_slot "$WANT" || continue
   fi
-  ./xray run -test -c "$C" > xray.log 2>&1 || continue
+  ./xray run -test -c "$C" > xray.log 2>&1 || { avoid_candidate; continue; }
   ./xray run -c "$C" >> xray.log 2>&1 &
   X=$!
   sleep 2
@@ -286,14 +352,15 @@ for C in "$RUN"/candidate-*.json; do
   kill "$X" 2>/dev/null || true
   wait "$X" 2>/dev/null || true
   X=""
+  avoid_candidate
 done
-[ -n "$FOUND" ] || die "no tested exit succeeded; try again"
+[ -n "$FOUND" ] || retry "no tested exit succeeded"
 check_stop
 ./hev hev.yml > hev.log 2>&1 &
 H=$!
 sleep 3
 check_stop
-kill -0 "$H" || die "Hev stopped"
+kill -0 "$H" || retry "Hev stopped"
 ip link show "$TUN" >/dev/null || die "TUN missing"
 ip route add 0.0.0.0/1 dev "$TUN" || die "first route failed"
 R1=1
@@ -303,24 +370,39 @@ ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
 # HTTPS proof checks IPv4 routing and reports only validated public metadata.
 prove() {
   DATA=$(curl -4fsS --noproxy '*' --max-time 10 "$TRACE") || return 1
-  LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
-  COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}$' | head -n 1 | cut -d= -f2)
-  PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
-  [ -n "$PUB" ] || return 1
+  NEW_LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+  NEW_COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}$' | head -n 1 | cut -d= -f2)
+  NEW_PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+  [ -n "$NEW_PUB" ] || return 1
   if [ "$SLOT" = 00 ]; then
     printf '%s\n' "$DATA" | grep -q '^warp=on$' || return 1
   else
-    # A third-party exit need not report warp=on; reject unchanged entry IP.
-    [ "$PUB" != "$ENTRY" ] && [ "$PUB" = "$EXIT_IP" ] && [ "$LOC" = "$WANT" ] || return 1
+    [ "$NEW_LOC" = "$WANT" ] && [ "$NEW_PUB" != "$ENTRY" ] || return 1
+    if [ "$NEW_PUB" != "$EXIT_IP" ]; then
+      # Accept rotation only if the new global exit agrees with the actual proxy.
+      E=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 10 "$TRACE") || return 1
+      printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
+      FRESH_ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      [ -n "$FRESH_ENTRY" ] && [ "$NEW_PUB" != "$FRESH_ENTRY" ] || return 1
+      S=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 "$TRACE") || return 1
+      S_IP=$(printf '%s\n' "$S" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      S_LOC=$(printf '%s\n' "$S" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+      [ "$S_IP" = "$NEW_PUB" ] && [ "$S_LOC" = "$WANT" ] || return 1
+      ENTRY="$FRESH_ENTRY"
+      EXIT_IP="$NEW_PUB"
+    fi
   fi
+  LOC="$NEW_LOC"; COLO="$NEW_COLO"; PUB="$NEW_PUB"
   return 0
 }
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
-prove || die "global exit proof failed"
+prove || { avoid_candidate; retry "global exit proof failed"; }
 if [ "$SLOT" != 00 ]; then printf '%s\n' "$ID" > "$BASE/preferred-$SLOT"; fi
 BEGIN=$(uptime_s)
 case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
+if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
 NEXT=$((BEGIN+30))
+MISSES=0
 while :; do
   check_stop
   NOW=$(uptime_s)
@@ -332,16 +414,24 @@ while :; do
     N=$((LEASE-ELAPSED))
     [ "$N" -gt 0 ] || break
   fi
-  kill -0 "$A" && kill -0 "$X" && kill -0 "$H" || die "core exited"
+  if ! kill -0 "$A" || ! kill -0 "$X" || ! kill -0 "$H"; then avoid_candidate; retry "core exited"; fi
   ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
   ip route get "$PEER" | grep -q "dev $IFACE" || die "peer route changed"
   if [ "$NOW" -ge "$NEXT" ]; then
-    say "CHECKING"
-    prove || die "periodic WARP proof failed"
-    NEXT=$((NOW+30))
+    if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
+    if prove; then
+      MISSES=0
+      NEXT=$(($(uptime_s)+30))
+    else
+      check_stop
+      MISSES=$((MISSES+1))
+      if [ "$MISSES" -ge 3 ]; then avoid_candidate; retry "periodic exit proof failed three times"; fi
+      say "DEGRADED $MISSES 3"
+      NEXT=$(($(uptime_s)+5))
+    fi
     check_stop
   fi
-  say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT"
+  if [ "$MISSES" -eq 0 ]; then say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT"; fi
   sleep 2
 done
 exit 0
