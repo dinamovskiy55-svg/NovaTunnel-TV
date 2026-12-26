@@ -9,6 +9,7 @@ RUN="$BASE/run"
 FILES="xray aether hev catalog-tool controller.sh aether-masque.toml"
 die(){ REASON="$*"; exit 1; }
 early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 1; }
+# PREFLIGHT
 [ "$(id -u)" = 0 ] || early "Homebrew root service required"
 [ "$(uname -m)" = aarch64 ] || early "ARM64 required"
 [ -c /dev/net/tun ] || early "TUN device missing"
@@ -20,6 +21,7 @@ for f in $FILES setup-error last-state; do [ ! -L "$BASE/$f" ] || early "Unexpec
 # Never overwrite any existing component or identity during first installation.
 for f in $FILES; do [ ! -e "$BASE/$f" ] || early "Existing or partial installation; use component update or recovery"; done
 mkdir "$RUN" 2>/dev/null || early "Another operation is active"
+# DETACHED WORKER
 W=""; A=""; COMMITTING=0; SUCCESS=0; REASON="Installation interrupted"
 cleanup(){
   trap - EXIT INT TERM HUP
