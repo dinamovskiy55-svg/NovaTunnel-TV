@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.2: bounded IPv4 WARP trial for a rooted webOS TV.
+# NovaTunnel TV 0.3: bounded IPv4 WARP sessions for a rooted webOS TV.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -15,18 +15,31 @@ TUN=novatvtest
 say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state"; }
 case "${1:-status}" in
 status)
-  if [ -f "$RUN/stop" ]; then echo "STOP_REQUESTED"; elif [ -f "$RUN/state" ]; then cat "$RUN/state"; elif [ -f "$BASE/last-state" ]; then cat "$BASE/last-state"; else echo "OFF"; fi
+  if [ -d "$RUN" ]; then
+    if [ -f "$RUN/pid" ]; then
+      read -r PID < "$RUN/pid"
+      case "$PID" in ''|*[!0-9]*) echo "ERROR: invalid worker state"; exit 0;; esac
+      if ! kill -0 "$PID" 2>/dev/null; then echo "ERROR: worker stopped; inspect routes before restart"; exit 0; fi
+    fi
+    if [ -f "$RUN/stop" ]; then echo "STOP_REQUESTED"; elif [ -f "$RUN/state" ]; then cat "$RUN/state"; else echo "STARTING"; fi
+  elif [ -f "$BASE/last-state" ]; then cat "$BASE/last-state"; else echo "OFF"; fi
   exit 0 ;;
 stop)
   if [ -d "$RUN" ]; then touch "$RUN/stop"; echo "STOP_REQUESTED"; else echo "OFF"; fi
   exit 0 ;;
-start)
+start|start-long)
+  LEASE=120
+  [ "$1" != start-long ] || LEASE=1800
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop or inspect current session"; exit 0; fi
   say STARTING
-  nohup /bin/sh "$SELF" worker </dev/null > "$RUN/worker.log" 2>&1 &
+  nohup /bin/sh "$SELF" worker "$LEASE" </dev/null > "$RUN/worker.log" 2>&1 &
   echo STARTING
   exit 0 ;;
-worker) ;;
+worker)
+  LEASE="${2:-120}"
+  case "$LEASE" in 120|1800) ;; *) echo "ERROR: invalid lease"; exit 1;; esac
+  [ -d "$RUN" ] || exit 1
+  printf '%s\n' "$" > "$RUN/pid" ;;
 *) echo "ERROR: unknown action"; exit 1 ;;
 esac
 A="" X="" H="" P="" R1="" R2=""
@@ -44,7 +57,7 @@ cleanup() {
   [ -z "$P" ] || ip route del "$PEER/32" via "$GW" dev "$IFACE" || FAIL="ERROR: peer route cleanup failed"
   printf '%s\n' "$FAIL" > "$BASE/last-state"
   # Only known files created by this controller.
-  rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log"
+  rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid"
   rmdir "$RUN" || true
 }
 trap cleanup EXIT
@@ -110,15 +123,44 @@ R1=1
 ip route add 128.0.0.0/1 dev "$TUN" || die "second route failed"
 R2=1
 ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
-curl -4fsS --noproxy '*' --max-time 15 "$TRACE" | grep -q '^warp=on$' || die "global WARP proof failed"
-# Bounded lease: closing the app cannot leave a permanent tunnel.
-N=120
-while [ "$N" -gt 0 ]; do
+# HTTPS proof checks IPv4 routing and reports only validated public metadata.
+prove() {
+  DATA=$(curl -4fsS --noproxy '*' --max-time 10 "$TRACE") || return 1
+  printf '%s\n' "$DATA" | grep -q '^warp=on
+exit 0
+ || return 1
+  LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}
+exit 0
+ | head -n 1 | cut -d= -f2)
+  COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}
+exit 0
+ | head -n 1 | cut -d= -f2)
+  PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}
+exit 0
+ | head -n 1 | cut -d= -f2)
+  return 0
+}
+uptime_s() { awk '{print int($1)}' /proc/uptime; }
+prove || die "global WARP proof failed"
+BEGIN=$(uptime_s)
+case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
+NEXT=$((BEGIN+30))
+while :; do
   check_stop
+  NOW=$(uptime_s)
+  case "$NOW" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
+  N=$((LEASE-NOW+BEGIN))
+  [ "$N" -gt 0 ] || break
   kill -0 "$A" && kill -0 "$X" && kill -0 "$H" || die "core exited"
   ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
-  say "ON_IPV4 $N"
+  ip route get "$PEER" | grep -q "dev $IFACE" || die "peer route changed"
+  if [ "$NOW" -ge "$NEXT" ]; then
+    say "CHECKING"
+    prove || die "periodic WARP proof failed"
+    NEXT=$((NOW+30))
+    check_stop
+  fi
+  say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--}"
   sleep 2
-  N=$((N-2))
 done
 exit 0
