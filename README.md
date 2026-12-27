@@ -1,4 +1,4 @@
-# NovaTunnel TV 0.9.6 — public alpha
+# NovaTunnel TV 0.9.7 — public alpha
 
 Experimental VPN client for already rooted LG webOS TVs with a working Homebrew root service and TUN. Based on 0.9.1 plus public LAN/Wi-Fi route fixes. No user WARP identity or personal subscription is included.
 
@@ -19,3 +19,5 @@ Read INSTALL-RU.md or INSTALL-EN.md. Do not use the legacy SSH backend installer
 0.9.5: explicit modal offsets for legacy webOS; component upgrade stages only changed checksum-pinned files, preserves old binaries with hard links on the same filesystem and keeps independent catalog snapshots. Upgrade errors report the specific failure without dumping shell source. Hardware compatibility still requires testing.
 
 0.9.6: choose buttons or Magic Remote pointer at each fresh launch. Switch via the main header or Connection settings; switching never restarts VPN. The compatible network backend remains 0.9.5, so an installed 0.9.5 backend does not need another component upgrade.
+
+0.9.7: live inbound/outbound TUN throughput on the dashboard, computed from cumulative byte deltas and elapsed time (about 2 seconds, 10 seconds in economy mode). No active downloads. Pauses when dashboard/performance view is hidden; last manual speed test is shown separately. Backend 0.9.5 retained.

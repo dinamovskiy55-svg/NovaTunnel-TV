@@ -1,4 +1,4 @@
-# NovaTunnel TV 0.9.6 public alpha
+# NovaTunnel TV 0.9.7 public alpha
 
 Already rooted compatible LG webOS, functioning Homebrew root service, TUN, ARM64 or experimental ARMv7 and one IPv4 gateway over ethN or wlanN required. Wi-Fi is experimental.
 
@@ -13,3 +13,5 @@ No kill switch, DNS/IPv6 enforcement or app exclusions. Direct traffic may occur
 0.9.5: legacy webOS dialog positioning, checksum-verified incremental updates, compact upgrade errors. Existing WARP identity and catalogs are retained.
 
 0.9.6: explicit buttons/pointer choice on every fresh launch; switch in the header or Connection settings. Backend 0.9.5 remains compatible; no repeated component update is needed.
+
+0.9.7: live TUN download/upload throughput, approximately every 2 seconds (10 in economy mode). No synthetic traffic. Last manual speed test shown separately. Backend 0.9.5 remains compatible.

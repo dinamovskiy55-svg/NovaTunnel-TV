@@ -4,7 +4,7 @@ const html=fs.readFileSync('app/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
 function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
- const elements={},calls=[],queue=[];let tick,keyHandler,phase=status,listing=initial;
+ const elements={},calls=[],queue=[];let tick,keyHandler,phase=status,listing=initial,now=1000000,traffic='TRAFFIC|12000000|1000000';
  function element(){return {disabled:false,hidden:false,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
  const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
@@ -30,7 +30,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='start-long UA'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.2 UA 012345678c';}
  else if(action==='speed full')out='SPEED|0123456789|123|4|20';
  else if(action==='speed quick')out='SPEED|0123456789|100|2|5';
- else if(action==='traffic')out='TRAFFIC|12000000|1000000';
+ else if(action==='traffic')out=traffic;
  else if(action==='health ZZ'){out='HEALTH|ZZ|0|0|0|1\nROW|0123456789|NEW|0|0|0';}
  else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|3|3|3|4\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6\nQUICK|012345678a|1|85|3|3\nRATE|012345678a|800';}
  else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
@@ -39,11 +39,11 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else throw Error(action);
  queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:out})));
  }}
- const ctx={document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
+ const ctx={Date:{now:()=>now},document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
  if(startupMode){elements[startupMode==='pointer'?'modePointer':'modeRemote'].onclick();drain();}
- return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(){tick();drain()},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v}};
+ return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v}};
 }
 let s=scenario('00|0');assert.deepEqual(s.calls,['catalog','status','refresh-list']);s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
 s=scenario('00|0\nUA|5');assert.deepEqual(s.calls,['catalog','status']);s.click();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);s.step();assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
@@ -87,3 +87,18 @@ assert.deepEqual(modeTest.calls,['catalog','status']);modeTest.elements.server.o
 modeTest.elements.tools.onclick();modeTest.elements.changeControl.onclick();assert.equal(modeTest.elements.controlPanel.hidden,false);modeTest.chooseMode('remote');assert.equal(modeTest.doc.body.className,'remoteMode');assert.equal(modeTest.doc.activeElement,modeTest.elements.changeControl);assert.deepEqual(modeTest.calls,['catalog','status']);
 let remembered=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-input-mode':'"pointer"'},null);assert.equal(remembered.doc.activeElement,remembered.elements.modePointer);assert.equal(remembered.calls.length,0);
 console.log('Startup mode selection and switching passed');
+
+let live=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
+assert.equal(live.elements.liveDown.textContent,'—');
+live.step();assert.equal(live.elements.liveDown.textContent,'—');assert.ok(live.calls.includes('traffic'));
+live.setTraffic('TRAFFIC|24000000|1500000');live.step();assert.equal(live.elements.liveDown.textContent,'48.0');assert.equal(live.elements.liveUp.textContent,'2.0');
+live.step();assert.equal(live.elements.liveDown.textContent,'0.0');assert.equal(live.elements.liveUp.textContent,'0.0');
+live.setTraffic('TRAFFIC|1000|500');live.step();assert.equal(live.elements.liveDown.textContent,'—');
+live.setTraffic('TRAFFIC|2001000|500500');live.step();assert.equal(live.elements.liveDown.textContent,'8.0');assert.equal(live.elements.liveUp.textContent,'2.0');
+live.step(30000);assert.equal(live.elements.liveDown.textContent,'—');
+live.setTraffic('TRAFFIC_ERROR');live.step();assert.equal(live.elements.liveDown.textContent,'—');assert.equal(live.elements.state.textContent,'Подключено');
+live.setTraffic('TRAFFIC|3000000|600000');live.step();live.setTraffic('TRAFFIC|4000000|700000');live.setPhase('ON_IPV4 U1 DE FRA 203.0.113.2 DE 012345678a');live.step();assert.equal(live.elements.liveDown.textContent,'—');
+live.setPhase('OFF');live.step();assert.equal(live.elements.liveDown.textContent,'—');assert.equal(live.elements.rxMetric.textContent,'—');
+let eco=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789','OFF',false,false,{'nova-automation':'{"economy":true}'});
+eco.step();let count=eco.calls.filter(x=>x==='traffic').length;eco.step();eco.step();assert.equal(eco.calls.filter(x=>x==='traffic').length,count);eco.step(6000);assert.equal(eco.calls.filter(x=>x==='traffic').length,count+1);
+console.log('Live traffic delta, idle, reset, invalid response, session and economy checks passed');
