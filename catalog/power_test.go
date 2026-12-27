@@ -5,6 +5,12 @@ func TestPowerEvents(t *testing.T){
  for _,c:=range []struct{raw string;off bool}{
   {`{"returnValue":true,"state":"Active"}`,false},
   {`{"returnValue":true,"state":"Screen Off","onOff":"off"}`,false},
+  {`{"returnValue":true,"state":"Screen Saver","onOff":"off"}`,false},
+  {`{"returnValue":true,"state":"POWER OFF","sub state":"always on display","sub processing":"request active standby","onOff":"off"}`,true},
+  {`{"returnValue":true,"state":"ACTIVE","sub processing":"request active standby","onOff":"off"}`,true},
+  {`{"returnValue":true,"state":"Active","processing":"Request Power Off Logo","onOff":"off"}`,true},
+  {`{"returnValue":true,"state":"ACTIVE_STANDBY"}`,true},
+  {`{"returnValue":true,"state":"Active","onOff":"off"}`,false},
   {`{"returnValue":true,"state":"Active","processing":"Request Power Off"}`,true},
   {`{"returnValue":true,"state":"Active","processing":"Request Active Standby","onOff":"off"}`,true},
   {`{"returnValue":true,"state":"Active","processing":"Request Suspend","onOff":"off"}`,true},
@@ -31,4 +37,9 @@ func TestLunaSubscription(t *testing.T){
  ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel()
  off,valid:=watchPowerOnce(ctx,script)
  if !off||!valid{t.Fatal("missed power transition")}
+}
+func TestResumeGap(t *testing.T){
+ for _,c:=range []struct{a,b,d time.Duration;want bool}{
+  {10,12,2,false},{10,80,70,false},{10,80,2,true},{10,11,2,false},{10,9,1,false},
+ }{if resumeGap(c.a*time.Second,c.b*time.Second,c.d*time.Second)!=c.want{t.Fatal(c)}}
 }
