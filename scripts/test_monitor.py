@@ -160,10 +160,13 @@ PRIMARY=mismatch
 if monitor_prove; then exit 7; fi
 PRIMARY=unavailable; DIRECT=203.0.113.7
 if monitor_prove; then exit 8; fi
+[ "$PROOF_UNAVAILABLE" = 0 ]
 DIRECT=203.0.113.8; SOCKS=203.0.113.7
 if monitor_prove; then exit 9; fi
+[ "$PROOF_UNAVAILABLE" = 0 ]
 SOCKS=203.0.113.8; COUNTRY=MX
 if monitor_prove; then exit 10; fi
+[ "$PROOF_UNAVAILABLE" = 0 ]
 COUNTRY=UA; ROUTE=bad
 if monitor_prove; then exit 11; fi
 ROUTE=ok; SLOT=00
@@ -174,5 +177,67 @@ monitor_prove
 echo OK
 """
         self.assertEqual(self.shell(body),"OK")
+
+    def test_reachable_not_verified_grace(self):
+        func=SOURCE.split("health_web_probe() {",1)[1].split("uptime_s() {",1)[0]
+        body="health_web_probe() {"+func+"""
+TUN=novatvtest; PEER=192.0.2.1; IFACE=eth0; NET='192.0.2.254 eth0'; FIRST_MISS=100; NOW=140; PROOF_UNAVAILABLE=1; MISMATCH_SEEN=0; ROUTE=ok; TUN_OK=1; PROXY_OK=1; GOOGLE_OK=1; MOZILLA_OK=1
+check_stop(){ :; }
+journal(){ :; }
+uptime_s(){ echo "$NOW"; }
+network_path(){ printf '%s\n' "$NET"; }
+ip(){ [ "$ROUTE" = ok ] || return 1; if [ "$3" = 1.1.1.1 ]; then echo "dev $TUN"; else echo "dev $IFACE"; fi; }
+curl(){
+ case "$*" in *"--interface novatvtest"*) [ "$TUN_OK" = 1 ] || return 1;; *"--socks5-hostname 127.0.0.1:18792"*) [ "$PROXY_OK" = 1 ] || return 1;; *) exit 99;; esac
+ case "$*" in *gstatic.com*) [ "$GOOGLE_OK" = 1 ] || return 1; printf 204;;
+ *firefox.com*) [ "$MOZILLA_OK" = 1 ] || return 1; printf 'success\n200';;
+ *) return 1;; esac
+}
+health_grace
+GOOGLE_OK=0
+health_grace
+MOZILLA_OK=0
+if health_grace; then exit 1; fi
+GOOGLE_OK=1; PROXY_OK=0
+if health_grace; then exit 2; fi
+PROXY_OK=1; TUN_OK=0
+if health_grace; then exit 3; fi
+TUN_OK=1; ROUTE=bad
+if health_grace; then exit 4; fi
+ROUTE=ok; PROOF_UNAVAILABLE=0
+if health_grace; then exit 5; fi
+PROOF_UNAVAILABLE=1; MISMATCH_SEEN=1
+if health_grace; then exit 6; fi
+MISMATCH_SEEN=0; NOW=220
+if health_grace; then exit 7; fi
+NOW=99
+if health_grace; then exit 8; fi
+echo OK
+"""
+        self.assertEqual(self.shell(body),"OK")
+
+    def test_third_miss_does_not_restart_when_web_works(self):
+        block=SOURCE.split('  if [ "$NOW" -ge "$NEXT" ]; then',1)[1].split('  if [ -n "$B" ]',1)[0]
+        # Exercise the actual recovery branch, not merely a boolean helper.
+        body="""
+NOW=140; NEXT=140; MISSES=2; FIRST_MISS=100; MISMATCH_SEEN=0; SLOT=UA; TRACE=https://example.invalid; ENTRY=203.0.113.1; WANT=UA
+cap_logs(){ :; }
+check_stop(){ :; }
+journal(){ :; }
+say(){ echo "$*"; }
+monitor_prove(){ PROOF_UNAVAILABLE=1; return 1; }
+health_grace(){ HG_NOW=150; return 0; }
+switch_exit(){ exit 98; }
+retry(){ exit 99; }
+curl(){ exit 97; }
+for x in one; do
+  if [ "$NOW" -ge "$NEXT" ]; then
+"""+block+"""
+done
+[ "$MISSES" = 3 ]
+[ "$NEXT" = 165 ]
+echo preserved
+"""
+        self.assertEqual(self.shell(body),"DEGRADED_REACHABLE\npreserved")
 
 if __name__=="__main__": unittest.main()

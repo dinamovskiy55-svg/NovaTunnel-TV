@@ -164,7 +164,7 @@ resume_commit(){
     check_stop
     if [ -f "$W/$f" ]; then mv "$W/$f" "$BASE/$f" || die "Component installation failed"; fi
   done
-  [ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.33' ] || die "Controller version mismatch"
+  [ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.34' ] || die "Controller version mismatch"
   printf '%s\n' OFF > "$BASE/last-state"
   sync
   SUCCESS=1

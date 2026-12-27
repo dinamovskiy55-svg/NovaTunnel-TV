@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.33 — release
+# NovaTunnel TV 0.9.34 — release
+
+## 0.9.34: Playback continuity
+
+When identity services are unavailable, independent HTTPS reachability probes check the bound TUN and explicit Xray proxy. If both succeed, preserve the current tunnel for a bounded grace period (up to two minutes from first miss), visibly unverified, without marking the exit confirmed. Mismatch, path failure or grace expiry retains normal recovery. Journal records probe reasons. Physical TV validation required.
 
 ## 0.9.33: Reliability and navigation fixes
 

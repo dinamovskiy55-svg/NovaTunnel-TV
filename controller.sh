@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.33: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.34: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -201,11 +201,11 @@ if [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ] ||
 fi
 case "${1:-status}" in
 version)
-  echo 0.9.33
+  echo 0.9.34
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.33'
+  echo 'BACKEND|0.9.34'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -281,7 +281,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.33\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.34\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -1491,14 +1491,14 @@ R2=1
 ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
 # HTTPS proof checks IPv4 routing and reports only validated public metadata.
 prove() {
-  PROOF_UNAVAILABLE=1
-  DATA=$(curl -q -4fsS --proto '=https' --noproxy '*' --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
+  PROOF_UNAVAILABLE=1; PROOF_REASON=primary_unavailable
+  DATA=$(curl -q -4fsS --proto '=https' --noproxy '*' --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || { PROOF_REASON="primary_curl_$?"; return 1; }
   NEW_LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
   NEW_COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}$' | head -n 1 | cut -d= -f2)
   NEW_PUB=$(printf '%s\n' "$DATA" | trace_ip)
-  [ -n "$NEW_PUB" ] || return 1
-  [ "$SLOT" = 00 ] || [ -n "$NEW_LOC" ] || return 1
-  PROOF_UNAVAILABLE=0
+  [ -n "$NEW_PUB" ] || { PROOF_REASON=primary_invalid_ip; return 1; }
+  [ "$SLOT" = 00 ] || [ -n "$NEW_LOC" ] || { PROOF_REASON=primary_missing_country; return 1; }
+  PROOF_UNAVAILABLE=0; PROOF_REASON=primary_mismatch
   if [ "$SLOT" = 00 ]; then
     printf '%s\n' "$DATA" | grep -q '^warp=on$' || return 1
   else
@@ -1517,14 +1517,16 @@ prove() {
       EXIT_IP="$NEW_PUB"
     fi
   fi
+  PROOF_REASON=verified
   LOC="$NEW_LOC"; COLO="$NEW_COLO"; PUB="$NEW_PUB"
   return 0
 }
 # IPinfo legacy endpoint is best effort and may return 429 at shared public IPs.
 # Never use it to create a fresh trust baseline or override an observed mismatch.
 monitor_info() {
-  MI_DATA=$(curl -q -4fsS --proto '=https' "$@" --connect-timeout 4 --max-time 6 --max-filesize 65536 https://ipinfo.io/json) || return 1
-  MI_PARSED=$(printf '%s\n' "$MI_DATA" | geo_json) || return 1
+  MI_REASON=unknown
+  MI_DATA=$(curl -q -4fsS --proto '=https' "$@" --connect-timeout 4 --max-time 6 --max-filesize 65536 https://ipinfo.io/json) || { MI_REASON="curl_$?"; return 1; }
+  MI_PARSED=$(printf '%s\n' "$MI_DATA" | geo_json) || { MI_REASON=invalid_json; return 1; }
   MI_IP=${MI_PARSED% *}; MI_LOC=${MI_PARSED#* }
   [ -n "$MI_LOC" ] && [ -n "$MI_IP" ]
 }
@@ -1537,18 +1539,52 @@ monitor_prove() {
   [ "$PROOF_UNAVAILABLE" = 1 ] || return 1
   [ -n "${PUB:-}" ] && [ -n "${LOC:-}" ] || return 1
   check_stop
-  monitor_info --noproxy '*' || return 1
-  [ "$MI_IP" = "$PUB" ] && [ "$MI_LOC" = "$LOC" ] || return 1
-  if [ "$SLOT" != 00 ]; then [ "$MI_LOC" = "$WANT" ] && [ "$MI_IP" != "$ENTRY" ] || return 1; fi
+  monitor_info --noproxy '*' || { journal "HEALTH_GEO_FALLBACK_UNAVAILABLE path=tun reason=$MI_REASON"; return 1; }
+  [ "$MI_IP" = "$PUB" ] && [ "$MI_LOC" = "$LOC" ] || { PROOF_UNAVAILABLE=0; journal "HEALTH_GEO_FALLBACK_MISMATCH path=tun"; return 1; }
+  if [ "$SLOT" != 00 ]; then [ "$MI_LOC" = "$WANT" ] && [ "$MI_IP" != "$ENTRY" ] || { PROOF_UNAVAILABLE=0; return 1; }; fi
   check_stop
-  monitor_info --noproxy "" --socks5-hostname 127.0.0.1:18792 || return 1
-  [ "$MI_IP" = "$PUB" ] && [ "$MI_LOC" = "$LOC" ] || return 1
-  [ "$(network_path)" = "$NET" ] || return 1
-  ip route get 1.1.1.1 | grep -q "dev $TUN" || return 1
-  ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || return 1
+  monitor_info --noproxy "" --socks5-hostname 127.0.0.1:18792 || { journal "HEALTH_GEO_FALLBACK_UNAVAILABLE path=proxy reason=$MI_REASON"; return 1; }
+  [ "$MI_IP" = "$PUB" ] && [ "$MI_LOC" = "$LOC" ] || { PROOF_UNAVAILABLE=0; journal "HEALTH_GEO_FALLBACK_MISMATCH path=proxy"; return 1; }
+  [ "$(network_path)" = "$NET" ] || { PROOF_UNAVAILABLE=0; return 1; }
+  ip route get 1.1.1.1 | grep -Eq "dev $TUN( |$)" || { PROOF_UNAVAILABLE=0; return 1; }
+  ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || { PROOF_UNAVAILABLE=0; return 1; }
   [ "${MONITOR_SOURCE:-primary}" = fallback ] || journal "HEALTH_FALLBACK_SAME_EXIT"
   MONITOR_SOURCE=fallback
   return 0
+}
+# The previously proved tunnel may still carry normal HTTPS traffic while
+# geolocation services time out. Reachability is not identity/country proof.
+# A successful check MUST NOT produce ON_IPV4 or reset the miss counter.
+health_web_probe() {
+  check_stop
+  HW=$(curl -q -4fsS --proto '=https' "$@" --connect-timeout 3 --max-time 4 --max-filesize 4096 -o /dev/null -w '%{http_code}' https://connectivitycheck.gstatic.com/generate_204) || HW=""
+  [ "$HW" = 204 ] && return 0
+  check_stop
+  HW=$(curl -q -4fsS --proto '=https' "$@" --connect-timeout 3 --max-time 4 --max-filesize 4096 -w '\n%{http_code}' https://detectportal.firefox.com/success.txt) || return 1
+  [ "$(printf '%s\n' "$HW" | tail -n 1)" = 200 ] && [ "$(printf '%s\n' "$HW" | sed '$d' | tr -d '\r\n')" = success ]
+}
+health_routes_match() {
+  [ "$(network_path)" = "$NET" ] &&
+  ip route get 1.1.1.1 | grep -Eq "dev $TUN( |$)" &&
+  ip route get "$PEER" | grep -Eq "dev $IFACE( |$)"
+}
+health_reachable() {
+  health_routes_match || return 1
+  # Bind system probes to the actual tunnel; never fall back to physical NIC.
+  health_web_probe --noproxy '*' --interface "$TUN" || { journal "HEALTH_WEB_UNREACHABLE path=tun"; return 1; }
+  health_web_probe --noproxy "" --socks5-hostname 127.0.0.1:18792 || { journal "HEALTH_WEB_UNREACHABLE path=proxy"; return 1; }
+  health_routes_match
+}
+# Grace is bounded from the FIRST miss, not extended by repeated probes.
+health_grace() {
+  [ "$PROOF_UNAVAILABLE" = 1 ] && [ "$MISMATCH_SEEN" = 0 ] || return 1
+  HG_NOW=$(uptime_s)
+  case "$HG_NOW:$FIRST_MISS" in *[!0-9:]*|:*|*:) return 1;; esac
+  [ "$FIRST_MISS" -gt 0 ] && [ "$HG_NOW" -ge "$FIRST_MISS" ] && [ "$((HG_NOW-FIRST_MISS))" -lt 120 ] || return 1
+  health_reachable || return 1
+  HG_NOW=$(uptime_s)
+  case "$HG_NOW" in ''|*[!0-9]*) return 1;; esac
+  [ "$HG_NOW" -ge "$FIRST_MISS" ] && [ "$((HG_NOW-FIRST_MISS))" -lt 120 ]
 }
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
 record_exit() {
@@ -1680,7 +1716,7 @@ switch_exit() {
   case "$SWITCH_NOW" in ''|*[!0-9]*) return 1;; esac
   printf '%s\n' "$SWITCH_NOW" > "$RUN/healthy-since" || return 1
   NEXT=$((SWITCH_NOW+60))
-  MISSES=0
+  MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0
   journal "EXIT_SWITCH_OK $SLOT"
   return 0
 }
@@ -1707,7 +1743,7 @@ case "$START_UPTIME:$BEGIN" in *[!0-9:]*|:*|*:) journal "CONNECTED $SLOT";; *) j
 case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
 if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
 NEXT=$((BEGIN+60))
-MISSES=0
+MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0
 SWITCH_COUNT=0; SWITCH_WINDOW="$BEGIN"
 while :; do
   check_stop
@@ -1741,14 +1777,24 @@ while :; do
     if monitor_prove; then
       check_stop
       [ "$MISSES" -eq 0 ] || journal "HEALTH_RESTORED misses=$MISSES"
-      MISSES=0
+      MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0
       PROBE_GAP=60
       NEXT=$(($(uptime_s)+PROBE_GAP))
     else
       check_stop
+      if [ "$MISSES" -eq 0 ]; then FIRST_MISS=$(uptime_s); fi
+      [ "${PROOF_UNAVAILABLE:-0}" = 1 ] || MISMATCH_SEEN=1
       MISSES=$((MISSES+1))
-      journal "HEALTH_MISS attempt=$MISSES primary_unavailable=${PROOF_UNAVAILABLE:-0}"
+      journal "HEALTH_MISS attempt=$MISSES primary_unavailable=${PROOF_UNAVAILABLE:-0} reason=${PROOF_REASON:-unknown}"
       if [ "$MISSES" -ge 3 ]; then
+        if health_grace; then
+          check_stop
+          journal "HEALTH_WEB_OK_GEO_UNVERIFIED elapsed=$((HG_NOW-FIRST_MISS))"
+          say DEGRADED_REACHABLE
+          NEXT=$((HG_NOW+15))
+          continue
+        fi
+        journal "HEALTH_RECOVERY_REQUIRED no_grace"
         WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
         check_stop
         if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
