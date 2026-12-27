@@ -185,7 +185,7 @@ func main(){
  case "personal-delete":
  if len(a)!=5||!deletePersonal(a[2],a[3],a[4]){fail()}
  case "personal-status":
- if len(a)!=4{fail()};p,ok:=savedProfiles(a[2]);if !ok{fail()};h:=readHealth(a[3]);now:=timeNow();for _,x:=range p{printDiscoveryRow("PERSONALROW",x,h,now)}
+ if len(a)!=4{fail()};p,ok:=savedProfiles(a[2]);if !ok{fail()};h,reasons:=readHealthWithReasons(a[3]);now:=timeNow();for _,x:=range p{printDiscoveryRow("PERSONALROW",x,h,now,reasons)}
  case "personal-import":
  if len(a)!=4{fail()};p,ok:=personalProfiles(a[2]);if !ok{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>256*1024{fail()};write(a[3],b)
  case "subscription-url":
@@ -255,11 +255,11 @@ func makeDiscoveryFeed(output string,inputs []string)bool{
  if len(lines)==0{return false}
  b:=[]byte(strings.Join(lines,"\n")+"\n");if len(b)>2*1024*1024{return false};write(output,b);return true
 }
-func printDiscoveryRow(prefix string,x Profile,h map[string]Health,now int64){
+func printDiscoveryRow(prefix string,x Profile,h map[string]Health,now int64,reasons map[string]string){
  if !hexID.MatchString(x.ID)||!cc.MatchString(x.Country)||allowed(x.Country,"00","AA","ZZ"){return}
  proto,_:=x.Out["protocol"].(string);if !allowed(proto,"vless","vmess","trojan","shadowsocks"){return}
- v:=h[x.ID];state,ms,at:="NEW",0,int64(0);if fresh(v,now){state,ms,at=v.State,v.MS,v.At}
- fmt.Printf("%s|%s|%s|%s|%s|%d|%d\n",prefix,x.ID,x.Country,proto,state,ms,at)
+ v:=h[x.ID];state,ms,at,reason,hits,tries:="NEW",0,int64(0),"-",0,0;if fresh(v,now){state,ms,at,hits,tries=v.State,v.MS,v.At,v.Hits,v.Tries;if reasons[x.ID]!=""{reason=reasons[x.ID]}}
+ fmt.Printf("%s|%s|%s|%s|%s|%d|%d|%s|%d|%d\n",prefix,x.ID,x.Country,proto,state,ms,at,reason,hits,tries)
 }
 func savedProfiles(path string)([]Profile,bool){
  if _,e:=os.Stat(path);os.IsNotExist(e){return []Profile{},true}
@@ -270,12 +270,12 @@ func listDiscovery(path,personal,health string,offset int,countryFilter,stateFil
  p,ok:=savedProfiles(personal);if !ok{return false};seen:=map[string]bool{}
  for _,x:=range p{seen[x.ID]=true}
  rows:=[]Profile{};if e:=walkProfiles(path,func(x Profile){if len(rows)<384&&!seen[x.ID]&&hexID.MatchString(x.ID)&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){rows=append(rows,x);seen[x.ID]=true}});e!=nil{return false}
- h:=readHealth(health);now:=timeNow();history:=healthHistory(health,now)
+ h,reasons:=readHealthWithReasons(health);now:=timeNow();history:=healthHistory(health,now)
  counts:=map[string]int{};for _,x:=range rows{counts[x.Country]++};codes:=[]string{};for c:=range counts{codes=append(codes,c)};sort.Strings(codes);for _,c:=range codes{fmt.Printf("DISCOVERYCOUNTRY|%s|%d\n",c,counts[c])}
  rows=filterDiscoveryRows(rows,h,history,now,countryFilter,stateFilter,order)
  if offset>=len(rows){offset=0};end:=offset+12;if end>len(rows){end=len(rows)}
  fmt.Printf("DISCOVERYPAGE|%d|%d|%d\n",offset,end,len(rows))
- for _,x:=range rows[offset:end]{printDiscoveryRow("DISCOVERYROW",x,h,now);v:=history[x.ID];if v.Total>0{fmt.Printf("DISCOVERYHISTORY|%s|%d|%d\n",x.ID,v.Good,v.Total)}}
+ for _,x:=range rows[offset:end]{printDiscoveryRow("DISCOVERYROW",x,h,now,reasons);v:=history[x.ID];if v.Total>0{fmt.Printf("DISCOVERYHISTORY|%s|%d|%d\n",x.ID,v.Good,v.Total)}}
  return true
 }
 func filterDiscoveryRows(rows []Profile,h map[string]Health,history map[string]History,now int64,countryFilter,stateFilter,order string)[]Profile{
