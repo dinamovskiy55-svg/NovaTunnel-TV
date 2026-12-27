@@ -234,6 +234,7 @@ func timeNow() int64 {return time.Now().Unix()}
 func makeDiscoveryFeed(output string,inputs []string)bool{
  seen:=map[string]bool{};lines:=[]string{}
  for _,path:=range inputs{
+  if len(lines)>=768{break}
   raw,e:=readCapped(path,16*1024*1024);if e!=nil{continue}
   s:=strings.TrimSpace(string(raw))
   if !strings.Contains(s,"://"){
@@ -267,7 +268,7 @@ func listDiscovery(path,personal,health string,offset int,filters ...string)bool
  p,ok:=savedProfiles(personal);if !ok{return false};seen:=map[string]bool{}
  for _,x:=range p{seen[x.ID]=true}
  rows:=[]Profile{};if e:=walkProfiles(path,func(x Profile){if len(rows)<768&&!seen[x.ID]&&hexID.MatchString(x.ID)&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){rows=append(rows,x);seen[x.ID]=true}});e!=nil{return false}
- h:=readHealth(health);now:=timeNow();counts:=map[string]int{};for _,x:=range rows{counts[x.Country]++};keys:=[]string{};for k:=range counts{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("DISCOVERYCOUNTRY|%s|%d\n",k,counts[k])};keep:=rows[:0];for _,x:=range rows{v:=h[x.ID];if (country=="ALL"||x.Country==country)&&(state=="ALL"||(fresh(v,now)&&v.State=="OK")){keep=append(keep,x)}};rows=keep;rankHistory(rows,h,healthHistory(health,now),"",now);if order=="LATENCY"{sort.SliceStable(rows,func(i,j int)bool{a,b:=h[rows[i].ID],h[rows[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now);if ra!=rb{return ra<rb};return a.MS>0&&(! (b.MS>0)||a.MS<b.MS)})}
+ h:=readHealth(health);now:=timeNow();counts:=map[string]int{};for _,x:=range rows{counts[x.Country]++};keys:=[]string{};for k:=range counts{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("DISCOVERYCOUNTRY|%s|%d\n",k,counts[k])};keep:=rows[:0];for _,x:=range rows{v:=h[x.ID];if (country=="ALL"||x.Country==country)&&(state=="ALL"||(fresh(v,now)&&v.State=="OK")){keep=append(keep,x)}};rows=keep;rankHistory(rows,h,healthHistory(health,now),"",now);if order=="LATENCY"{sort.SliceStable(rows,func(i,j int)bool{a,b:=h[rows[i].ID],h[rows[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now);if ra!=rb{return ra<rb};if !fresh(a,now)||!fresh(b,now){return false};return a.MS>0&&(b.MS<=0||a.MS<b.MS)})}
  if offset>=len(rows){offset=0};end:=offset+12;if end>len(rows){end=len(rows)}
  fmt.Printf("DISCOVERYPAGE|%d|%d|%d\n",offset,end,len(rows))
  for _,x:=range rows[offset:end]{printDiscoveryRow("DISCOVERYROW",x,h,now)}
