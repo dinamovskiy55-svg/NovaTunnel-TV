@@ -19,3 +19,7 @@ r=request('start-long UA 0123456789');assert.deepEqual(calls[1].args,['/var/lib/
 pending(null,'STARTING');assert.equal(r[0].stdoutString,'STARTING');
 r=request('stop');assert.deepEqual(calls[2].args,['/service/setup_probe.sh','stop']);pending(Error('timeout'),'');assert.equal(r[0].returnValue,false);assert.equal(r[0].notExecuted,undefined);
 console.log('Restricted own service, caller and root checks, fixed argv, single flight and failure semantics passed');
+
+r=request('net-test latency');assert.deepEqual(calls[3].args,['/var/lib/novatunnel-tv/controller.sh','net-test','latency']);pending(null,'LATENCY|200|100|300|3');assert.equal(r[0].stdoutString,'LATENCY|200|100|300|3');
+r=request('net-test upload');assert.deepEqual(calls[4].args,['/var/lib/novatunnel-tv/controller.sh','net-test','upload']);pending(null,'UPLOAD|200|5');assert.equal(r[0].stdoutString,'UPLOAD|200|5');
+assert.equal(request('net-test upload extra')[0].notExecuted,true);
