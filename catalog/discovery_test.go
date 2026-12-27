@@ -29,3 +29,10 @@ func TestDeletePersonal(t *testing.T){
  if !deletePersonal(out,path,b.ID){t.Fatal("remove last")}
  p,ok=savedProfiles(path);if !ok||len(p)!=0{t.Fatal("empty list")}
 }
+
+func TestDiscoveryFilters(t *testing.T){
+ now:=int64(1700000000);rows:=[]Profile{{Country:"UA",ID:"a"},{Country:"DE",ID:"b"},{Country:"UA",ID:"c"},{Country:"UA",ID:"d"}}
+ h:=map[string]Health{"a":{State:"OK",MS:300,At:now-1,Hits:3,Tries:3},"b":{State:"OK",MS:50,At:now-1,Hits:3,Tries:3},"c":{State:"OK",MS:100,At:now-1,Hits:3,Tries:3},"d":{State:"OK",MS:1,At:now-90000,Hits:3,Tries:3}}
+ x:=filterDiscoveryRows(rows,h,nil,now,"UA","OK","LATENCY");if len(x)!=2||x[0].ID!="c"||x[1].ID!="a"{t.Fatal("country/working/latency",x)}
+ x=filterDiscoveryRows(rows,h,nil,now,"ALL","ALL","COUNTRY");if len(x)!=4||x[0].Country!="DE"||x[3].ID!="d"{t.Fatal("country grouping",x)}
+}

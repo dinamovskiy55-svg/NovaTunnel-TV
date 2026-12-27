@@ -177,9 +177,9 @@ func main(){
  if a[1]=="power-watch"{if len(a)!=3{fail()};powerWatch(a[2]);return}
  switch a[1]{
  case "discovery-feed":
- if len(a)<4||len(a)>6{fail()};if !makeDiscoveryFeed(a[2],a[3:]){fail()}
+ if len(a)<4||len(a)>10{fail()};if !makeDiscoveryFeed(a[2],a[3:]){fail()}
  case "discovery-list":
- if len(a)!=6{fail()};offset,e:=strconv.Atoi(a[5]);if e!=nil||offset<0||offset>384{fail()};if !listDiscovery(a[2],a[3],a[4],offset){fail()}
+ if len(a)!=6&&len(a)!=9{fail()};offset,e:=strconv.Atoi(a[5]);if e!=nil||offset<0||offset>384{fail()};c,f,o:="ALL","ALL","COUNTRY";if len(a)==9{c,f,o=a[6],a[7],a[8]};if !listDiscovery(a[2],a[3],a[4],offset,c,f,o){fail()}
  case "discovery-add":
  if len(a)!=6||!addDiscovered(a[2],a[3],a[4],a[5]){fail()}
  case "personal-delete":
@@ -232,7 +232,7 @@ func pickManual(p []Profile,country,prefix string)(Profile,bool){
 // Xray JSON. The published feed contains only public links and no private pool.
 func timeNow() int64 {return time.Now().Unix()}
 func makeDiscoveryFeed(output string,inputs []string)bool{
- seen:=map[string]bool{};lines:=[]string{}
+ seen:=map[string]bool{};lines:=[]string{};pools:=[][]string{}
  for _,path:=range inputs{
   raw,e:=readCapped(path,16*1024*1024);if e!=nil{continue}
   s:=strings.TrimSpace(string(raw))
@@ -241,14 +241,17 @@ func makeDiscoveryFeed(output string,inputs []string)bool{
    for _,enc:=range []*base64.Encoding{base64.StdEncoding,base64.RawStdEncoding,base64.URLEncoding,base64.RawURLEncoding}{if b,e:=enc.DecodeString(compact);e==nil{decoded=b;break}}
    if len(decoded)==0||len(decoded)>16*1024*1024{continue};s=string(decoded)
   }
-  counts:=map[string]int{};n:=0
+  counts:=map[string]int{};pool:=[]string{}
   for _,line:=range strings.Split(s,"\n"){
    line=strings.TrimSpace(line);if len(line)>16384{continue}
    x,ok:=parse(line);if !ok||allowed(x.Country,"00","AA","ZZ")||seen[x.ID]||counts[x.Country]>=8{continue}
-   lines=append(lines,line);seen[x.ID]=true;counts[x.Country]++;n++
-   if n>=128||len(lines)>=384{break}
+   pool=append(pool,line);seen[x.ID]=true;counts[x.Country]++
+   if len(pool)>=128{break}
   }
+  pools=append(pools,pool)
  }
+ // Interleave sources so later sources and rare countries are not starved.
+ for i:=0;i<128&&len(lines)<384;i++{for _,pool:=range pools{if i<len(pool)&&len(lines)<384{lines=append(lines,pool[i])}}}
  if len(lines)==0{return false}
  b:=[]byte(strings.Join(lines,"\n")+"\n");if len(b)>2*1024*1024{return false};write(output,b);return true
 }
@@ -262,15 +265,25 @@ func savedProfiles(path string)([]Profile,bool){
  if _,e:=os.Stat(path);os.IsNotExist(e){return []Profile{},true}
  p:=[]Profile{};if e:=walkProfiles(path,func(x Profile){p=append(p,x)});e!=nil||len(p)>32{return nil,false};return p,true
 }
-func listDiscovery(path,personal,health string,offset int)bool{
+func listDiscovery(path,personal,health string,offset int,countryFilter,stateFilter,order string)bool{
+ if (countryFilter!="ALL"&&(!cc.MatchString(countryFilter)||allowed(countryFilter,"AA","ZZ")))||!allowed(stateFilter,"ALL","OK")||!allowed(order,"COUNTRY","QUALITY","LATENCY"){return false}
  p,ok:=savedProfiles(personal);if !ok{return false};seen:=map[string]bool{}
  for _,x:=range p{seen[x.ID]=true}
  rows:=[]Profile{};if e:=walkProfiles(path,func(x Profile){if len(rows)<384&&!seen[x.ID]&&hexID.MatchString(x.ID)&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){rows=append(rows,x);seen[x.ID]=true}});e!=nil{return false}
- h:=readHealth(health);now:=timeNow();rankCandidates(rows,h,"",now)
+ h:=readHealth(health);now:=timeNow();history:=healthHistory(health,now)
+ counts:=map[string]int{};for _,x:=range rows{counts[x.Country]++};codes:=[]string{};for c:=range counts{codes=append(codes,c)};sort.Strings(codes);for _,c:=range codes{fmt.Printf("DISCOVERYCOUNTRY|%s|%d\n",c,counts[c])}
+ rows=filterDiscoveryRows(rows,h,history,now,countryFilter,stateFilter,order)
  if offset>=len(rows){offset=0};end:=offset+12;if end>len(rows){end=len(rows)}
  fmt.Printf("DISCOVERYPAGE|%d|%d|%d\n",offset,end,len(rows))
- for _,x:=range rows[offset:end]{printDiscoveryRow("DISCOVERYROW",x,h,now)}
+ for _,x:=range rows[offset:end]{printDiscoveryRow("DISCOVERYROW",x,h,now);v:=history[x.ID];if v.Total>0{fmt.Printf("DISCOVERYHISTORY|%s|%d|%d\n",x.ID,v.Good,v.Total)}}
  return true
+}
+func filterDiscoveryRows(rows []Profile,h map[string]Health,history map[string]History,now int64,countryFilter,stateFilter,order string)[]Profile{
+ out:=[]Profile{};for _,x:=range rows{if countryFilter!="ALL"&&x.Country!=countryFilter{continue};if stateFilter=="OK"&&healthRank(h[x.ID],now)!=0{continue};out=append(out,x)}
+ rankHistory(out,h,history,"",now)
+ if order=="COUNTRY"{sort.SliceStable(out,func(i,j int)bool{return out[i].Country<out[j].Country})}
+ if order=="LATENCY"{sort.SliceStable(out,func(i,j int)bool{a,b:=h[out[i].ID],h[out[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now);if ra!=rb{return ra<rb};return (ra==0||ra==1)&&a.MS<b.MS})}
+ return out
 }
 func addDiscovered(path,personal,out,id string)bool{
  if !hexID.MatchString(id){return false};p,ok:=savedProfiles(personal);if !ok{return false}

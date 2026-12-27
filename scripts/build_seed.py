@@ -34,6 +34,10 @@ with tempfile.TemporaryDirectory() as work:
     # source is already validated above. No third-party JSON is trusted.
     sources = []
     for i, url in enumerate((
+        "https://radarhub.top/v2ray.txt",
+        "https://raw.githubusercontent.com/Idolvpn/Automate-V2ray-Config-Collector/main/configs/mix_sub.txt",
+        "https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/verified/configs_base64.txt",
+        "https://raw.githubusercontent.com/mrdevmohamed/v2ray-configs/main/All_Configs_Sub.txt",
         "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt",
         "https://raw.githubusercontent.com/Mahdi0024/ProxyCollector/master/sub/proxies.txt",
     )):
