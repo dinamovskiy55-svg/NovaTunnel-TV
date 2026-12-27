@@ -144,7 +144,7 @@ func healthCommand(a []string){
   q:=readQuick(filepath.Join(filepath.Dir(a[4]),"scan-quick.tsv"),now);sp:=readScanSpeed(filepath.Join(filepath.Dir(a[4]),"scan-speed.tsv"),now)
   for _,x:=range rows{if v,ok:=q[x.ID];ok{fmt.Printf("QUICK|%s|%d|%d|%d|%d\n",x.ID[:10],v.Reachable,v.MS,v.Hits,v.Tries)};if v,ok:=sp[x.ID];ok{fmt.Printf("RATE|%s|%d\n",x.ID[:10],v.Rate)}}
  case "scan-plan":
-  if len(a)!=6{fail()};ids:=scanPlan(subset(p,a[3]),h,now);if len(ids)==0||len(ids)>20000{fail()};write(a[5],[]byte(strings.Join(ids,"\n")+"\n"));fmt.Println(len(ids))
+  if len(a)!=6&&len(a)!=7{fail()};ids:=scanPlan(subset(p,a[3]),h,now);if len(ids)==0||len(ids)>20000{fail()};if len(a)==7{limit,e:=strconv.Atoi(a[6]);if e!=nil||limit<1||limit>12{fail()};if len(ids)>limit{ids=ids[:limit]}};write(a[5],[]byte(strings.Join(ids,"\n")+"\n"));fmt.Println(len(ids))
  case "scan-page":
   if len(a)!=7{fail()};offset,e:=strconv.Atoi(a[6]);if e!=nil{fail()};b,e:=readCapped(filepath.Join(a[5],"scan-plan"),20000*65);if e!=nil{fail()};rows,ok:=scanPage(subset(p,a[3]),strings.Fields(string(b)),offset);if !ok{fail()};writeCandidates(rows,a[5]);fmt.Println(len(rows))
  case "scan-prepare":
