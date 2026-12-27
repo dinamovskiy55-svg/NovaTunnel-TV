@@ -30,7 +30,13 @@ func readHealthWithReasons(path string) (map[string]Health,map[string]string) {
   if e1!=nil||e2!=nil||at<=0{continue}
   hits,e3:=strconv.Atoi(v[4]);tries,e4:=strconv.Atoi(v[5])
   if e3!=nil||e4!=nil||hits<0||tries<0||tries>6||hits>tries||ms<0||ms>30000||(hits==0)!=(ms==0){continue}
-  if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3)||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{m[v[0]]=Health{v[1],ms,at,hits,tries};delete(reasons,v[0]);if len(v)==7&&allowed(v[6],"OK","NO_RESPONSE","LOCAL","GEO","REFERENCE","ENDPOINT","CONFIG","SAME_IP","NO_GEO","UNSTABLE","HTTPS","CONNECT"){reasons[v[0]]=v[6]}}
+  proof:=len(v)==7&&v[6]=="TUN_OK"&&v[1]=="OK"&&hits==0&&tries==0&&ms==0
+  if proof||v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3)||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{
+   if old,ok:=m[v[0]];ok&&old.At>at{continue}
+   state:=v[1]
+   if len(v)==7&&state=="PARTIAL"&&allowed(v[6],"LOCAL","REFERENCE","CONFIG"){state="NEW"}
+   m[v[0]]=Health{state,ms,at,hits,tries};delete(reasons,v[0]);if len(v)==7&&allowed(v[6],"OK","NO_RESPONSE","LOCAL","GEO","REFERENCE","ENDPOINT","CONFIG","SAME_IP","NO_GEO","UNSTABLE","HTTPS","CONNECT","TUN_OK","GEO_CONFLICT"){reasons[v[0]]=v[6]}
+  }
  }
  return m,reasons
 }
@@ -43,21 +49,45 @@ func healthHistory(path string,now int64)map[string]History{
  s:=bufio.NewScanner(io.LimitReader(f,32*1024*1024))
  for s.Scan(){v:=strings.Fields(s.Text());if (len(v)!=6&&len(v)!=7)||!hexID.MatchString(v[0]){continue}
  at,e1:=strconv.ParseInt(v[3],10,64);hits,e2:=strconv.Atoi(v[4]);tries,e3:=strconv.Atoi(v[5])
- if e1!=nil||e2!=nil||e3!=nil||at<=0||at>now||now-at>604800||(tries!=6&&tries!=3&&!(tries==0&&len(v)==7&&v[6]=="CONNECT"&&v[1]=="PARTIAL"))||hits<0||hits>tries{continue}
+ if e1!=nil||e2!=nil||e3!=nil||at<=0||at>now||now-at>604800||(tries!=6&&tries!=3&&!(tries==0&&hits==0&&len(v)==7&&(v[6]=="CONNECT"&&v[1]=="PARTIAL"||v[6]=="TUN_OK"&&v[1]=="OK")))||hits<0||hits>tries{continue}
  if v[1]!="OK"&&v[1]!="PARTIAL"&&v[1]!="FAIL"{continue}
  // Local and reference failures are inconclusive, not historical server failures.
  if len(v)==7&&allowed(v[6],"LOCAL","REFERENCE","CONFIG"){continue}
- h:=out[v[0]];h.Total++;if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3){h.Good++};out[v[0]]=h
+ h:=out[v[0]];h.Total++;if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3||tries==0&&len(v)==7&&v[6]=="TUN_OK"){h.Good++};out[v[0]]=h
  }
  return out
 }
 func fresh(h Health,now int64)bool{return h.At>0&&h.At<=now&&now-h.At<healthTTL}
-func healthRank(h Health,now int64)int{if !fresh(h,now){return 2};if h.State=="OK"{return 0};if h.State=="PARTIAL"{return 1};return 3}
+func healthRank(h Health,now int64)int{if !fresh(h,now){return 2};if h.State=="OK"{return 0};if h.State=="PARTIAL"{return 1};if h.State=="FAIL"{return 3};return 2}
 func rankCandidates(p []Profile,h map[string]Health,prev string,now int64){rankHistory(p,h,nil,prev,now)}
-func rankHistory(p []Profile,h map[string]Health,history map[string]History,prev string,now int64){
+// A missing measurement is neutral. Only compare regional rates for the same country.
+type Quality struct { At int64; Country, Second, Scope string; Rate, MS int }
+func readQuality(health string,now int64)map[string]Quality{
+ out:=map[string]Quality{};f,e:=os.Open(filepath.Join(filepath.Dir(health),"quality-v1.tsv"));if e!=nil{return out};defer f.Close()
+ st,e:=f.Stat();if e!=nil||st.Size()>4194304{return out}
+ s:=bufio.NewScanner(io.LimitReader(f,4194304))
+ for s.Scan(){v:=strings.Fields(s.Text());if len(v)!=7||!hexID.MatchString(v[0]){continue}
+  at,e0:=strconv.ParseInt(v[1],10,64);rate,e1:=strconv.Atoi(v[5]);ms,e2:=strconv.Atoi(v[6])
+  if e0!=nil||e1!=nil||e2!=nil||at<=0||at>now||now-at>=healthTTL||rate<0||rate>100000||ms<0||ms>30000||!(v[2]=="--"||cc.MatchString(v[2]))||!(v[3]=="--"||cc.MatchString(v[3]))||!allowed(v[4],"NONE","GLOBAL","REGIONAL"){continue}
+  if v[4]=="NONE"&&(rate!=0||ms!=0)||v[4]=="GLOBAL"&&(rate==0||ms!=0)||v[4]=="REGIONAL"&&(rate==0||ms==0||v[2]=="--"){continue}
+  if at>=out[v[0]].At{out[v[0]]=Quality{at,v[2],v[3],v[4],rate,ms}}
+ };return out
+}
+func rankHistory(p []Profile,h map[string]Health,history map[string]History,prev string,now int64,qualities ...map[string]Quality){
+ sameCountry:=true;for i:=1;i<len(p);i++{if p[i].Country!=p[0].Country{sameCountry=false;break}}
  sort.SliceStable(p,func(i,j int)bool{
   a,b:=h[p[i].ID],h[p[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now)
-  if ra!=rb{return ra<rb};if ra==0||ra==1{if a.Tries>0&&b.Tries>0&&a.Hits*b.Tries!=b.Hits*a.Tries{return a.Hits*b.Tries>b.Hits*a.Tries};if (a.Tries>0)!=(b.Tries>0){return a.Tries>0};if ra==0&&history!=nil{ha,hb:=history[p[i].ID],history[p[j].ID];sa,sb:=(ha.Good+2)*(hb.Total+3),(hb.Good+2)*(ha.Total+3);if sa!=sb{return sa>sb}};if a.MS!=b.MS{return a.MS<b.MS}}
+  if ra!=rb{return ra<rb};if ra==0||ra==1{
+   // Use real proof and scan history first; speed then latency when comparable.
+   if ra==0&&history!=nil{ha,hb:=history[p[i].ID],history[p[j].ID];sa,sb:=(ha.Good+2)*(hb.Total+3),(hb.Good+2)*(ha.Total+3);if sa!=sb{return sa>sb}}
+   // Stable total order: for one country, compare like-scope regional measurements;
+   // international-only measurements get their own group, not a fictional zero rate.
+   if ra==0&&sameCountry&&len(qualities)>0{qa,qb:=qualities[0][p[i].ID],qualities[0][p[j].ID];group:=func(q Quality,x Profile)int{if q.Rate<=0{return 2};if q.Scope=="REGIONAL"&&q.Country==x.Country{return 0};if q.Scope=="GLOBAL"{return 1};return 2}
+    ga,gb:=group(qa,p[i]),group(qb,p[j]);if p[i].Country==p[j].Country{if ga!=gb{return ga<gb};if ga<2&&qa.Rate!=qb.Rate{return qa.Rate>qb.Rate};if ga==0&&qa.MS!=qb.MS{return qa.MS<qb.MS}}
+   }
+   if a.Tries>0&&b.Tries>0&&a.Hits*b.Tries!=b.Hits*a.Tries{return a.Hits*b.Tries>b.Hits*a.Tries}
+   if (a.MS>0)!=(b.MS>0){return a.MS>0};if a.MS!=b.MS{return a.MS<b.MS}
+  }
   if (p[i].ID==prev)!=(p[j].ID==prev){return p[i].ID==prev};return false
  })
 }
@@ -134,7 +164,7 @@ func healthCommand(a []string){
  case "health":
   if len(a)!=5&&len(a)!=6{fail()}
   offset:=0;if len(a)==6{v,e:=strconv.Atoi(a[5]);if e!=nil||v<0||v>20000{fail()};offset=v}
-  rows:=subset(p,a[3]);history:=healthHistory(a[4],now);rankHistory(rows,h,history,"",now)
+  rows:=subset(p,a[3]);history:=healthHistory(a[4],now);rankHistory(rows,h,history,"",now,readQuality(a[4],now))
   ok,partial,bad,unknown:=0,0,0,0
   for _,x:=range rows{switch healthRank(h[x.ID],now){case 0:ok++;case 1:partial++;case 3:bad++;default:unknown++}}
   fmt.Printf("HEALTH|%s|%d|%d|%d|%d\n",a[3],ok,partial,bad,unknown)
@@ -174,14 +204,16 @@ func healthCommand(a []string){
 // ZZ is an explicitly selected personal pool. Only one Xray is started by the
 // controller, and at most six configurations are materialized per attempt.
 const autoBatch = 6
-func autoBatchProfiles(p []Profile,country,prev string,h map[string]Health,history map[string]History,avoid map[string]bool,now int64,offset int)([]Profile,int){
+func autoBatchProfiles(p []Profile,country,prev string,h map[string]Health,history map[string]History,avoid map[string]bool,now int64,offset int,qualities ...map[string]Quality)([]Profile,int){
  seen:=map[string]bool{};out:=[]Profile{}
  if !cc.MatchString(country)||allowed(country,"00","AA"){return out,0}
  for _,x:=range p{if !cc.MatchString(x.Country)||allowed(x.Country,"00","AA","ZZ")||!hexID.MatchString(x.ID)||seen[x.ID]||(country!="ZZ"&&x.Country!=country){continue};seen[x.ID]=true;out=append(out,x)}
- rankHistory(out,h,history,prev,now)
+ rankHistory(out,h,history,prev,now,qualities...)
+ hasQuality:=false;if len(qualities)>0{for _,x:=range out{if qualities[0][x.ID].Rate>0{hasQuality=true;break}}}
  sort.SliceStable(out,func(i,j int)bool{
   a,b:=out[i].ID,out[j].ID
   if avoid[a]!=avoid[b]{return !avoid[a]}
+  if hasQuality{return false}
   ap,bp:=a==prev&&healthRank(h[a],now)!=3,b==prev&&healthRank(h[b],now)!=3
   return ap&&!bp
  })
@@ -199,7 +231,7 @@ func prepareAuto(path,country,dir,preferred,health string)bool{
  offset:=0;offsetPath:=filepath.Join(dir,"auto-offset")
  if b,e:=readCapped(offsetPath,64);e==nil{if n,e:=strconv.Atoi(strings.TrimSpace(string(b)));e==nil{offset=n}}
  now:=time.Now().Unix()
- candidates,next:=autoBatchProfiles(p,country,prev,readHealth(health),healthHistory(health,now),avoid,now,offset)
+ candidates,next:=autoBatchProfiles(p,country,prev,readHealth(health),healthHistory(health,now),avoid,now,offset,readQuality(health,now))
  if len(candidates)==0{return false}
  writeCandidates(candidates,dir)
  write(offsetPath,[]byte(strconv.Itoa(next)+"\n"))
