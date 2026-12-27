@@ -9,10 +9,11 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn;if(name==='visibilitychange')visibilityHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
+ if(uri==='luna://com.novatunnel.tv.service/request'){const a=JSON.parse(payload).action;calls.push('own '+a);if(storage['test-own-fail']==='yes'){queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,notExecuted:true,errorText:'not elevated'})));return;}payload=JSON.stringify({command:a==='catalog'?'__CATALOG_COMMAND__':a==='status'?'__STATUS_COMMAND__':a==='stop'?'__STOP_COMMAND__':'controller.sh '+a});}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus=false;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.18');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.19');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -20,7 +21,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.18\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.19\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -160,3 +161,13 @@ let recover=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789'
 recover.failNextStatus();recover.step(2000);assert.match(recover.elements.state.textContent,/Восстанавливаем связь/);assert.equal(recover.elements.retryService.hidden,false);recover.step(1000);assert.equal(recover.elements.state.textContent,'Подключено');assert.equal(recover.elements.retryService.hidden,true);assert.equal(recover.elements.stop.disabled,false);assert.ok(!recover.calls.some(x=>x==='stop'||x.startsWith('start-long')));
 let countriesTest=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');countriesTest.elements.server.onclick();countriesTest.elements.tabSavedServers.onclick();countriesTest.elements.discoverSearch.onclick();countriesTest.step(500);countriesTest.elements.discoverCountry.onclick();countriesTest.elements.discoverCountryRows.children[1].onclick();countriesTest.step(500);assert.ok(countriesTest.calls.includes('discover-list 0 DE ALL COUNTRY'));
 console.log('Service retry without VPN restart and discovery country filter passed');
+
+let opt=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-own-service':'true'});
+assert.ok(opt.calls.includes('own catalog'));assert.ok(opt.calls.includes('own status'));
+opt.connect();assert.ok(opt.calls.includes('own start-long 00'));
+opt.visibility(true);let n=opt.calls.length;opt.step(60000);assert.equal(opt.calls.length,n);
+opt.visibility(false);assert.ok(opt.calls.length>n);
+let old=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-own-service':'true','test-own-fail':'yes'});
+assert.ok(old.calls.includes('own catalog'));assert.ok(old.calls.includes('catalog'));assert.ok(!old.calls.includes('own status'));
+old.connect();assert.ok(old.calls.includes('start-long 00'));assert.ok(!old.calls.includes('own start-long 00'));
+console.log('Own service, preflight fallback and hidden polling checks passed');
