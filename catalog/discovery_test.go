@@ -36,3 +36,7 @@ func TestDiscoveryFilters(t *testing.T){
  x:=filterDiscoveryRows(rows,h,nil,now,"UA","OK","LATENCY");if len(x)!=2||x[0].ID!="c"||x[1].ID!="a"{t.Fatal("country/working/latency",x)}
  x=filterDiscoveryRows(rows,h,nil,now,"ALL","ALL","COUNTRY");if len(x)!=4||x[0].Country!="DE"||x[3].ID!="d"{t.Fatal("country grouping",x)}
 }
+
+func TestHealthReasonsAndFeedback(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"health");id:=strings.Repeat("a",64);now:=int64(1700000000);data:=id+" OK 150 1699999900 3 3 OK\n"+id+" PARTIAL 0 1699999950 0 0 CONNECT\n"+id+" PARTIAL 120 1699999960 2 3 LOCAL\n";if e:=os.WriteFile(path,[]byte(data),0600);e!=nil{t.Fatal(e)};h,r:=readHealthWithReasons(path);if h[id].State!="PARTIAL"||r[id]!="LOCAL"{t.Fatal("reason",h,r)};hist:=healthHistory(path,now)[id];if hist.Good!=1||hist.Total!=2{t.Fatal("history",hist)};if e:=os.WriteFile(path,[]byte(id+" PARTIAL 0 1699999950 0 0 CONNECT\n"),0600);e!=nil{t.Fatal(e)};h,r=readHealthWithReasons(path);if h[id].Tries!=0||r[id]!="CONNECT"||healthRank(h[id],now)!=1{t.Fatal("connection feedback",h,r)}
+}
