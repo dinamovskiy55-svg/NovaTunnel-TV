@@ -217,15 +217,17 @@ echo OK
         self.assertEqual(self.shell(body),"OK")
 
     def test_third_miss_does_not_restart_when_web_works(self):
-        block=SOURCE.split('  if [ "$NOW" -ge "$NEXT" ]; then',1)[1].split('  if [ -n "$B" ]',1)[0]
+        block=SOURCE.split('  elif [ "$NOW" -ge "$NEXT" ]; then',1)[1].split('  if [ -n "$B" ]',1)[0]
         # Exercise the actual recovery branch, not merely a boolean helper.
         body="""
-NOW=140; NEXT=140; MISSES=2; FIRST_MISS=100; MISMATCH_SEEN=0; SLOT=UA; TRACE=https://example.invalid; ENTRY=203.0.113.1; WANT=UA
+NOW=140; NEXT=140; MISSES=2; FIRST_MISS=100; MISMATCH_SEEN=0; FLOW_DEFERRED=0; SLOT=UA; TRACE=https://example.invalid; ENTRY=203.0.113.1; WANT=UA
 cap_logs(){ :; }
 check_stop(){ :; }
 journal(){ :; }
 say(){ echo "$*"; }
 monitor_prove(){ PROOF_UNAVAILABLE=1; return 1; }
+flow_after_probe(){ :; }
+flow_should_defer(){ return 1; }
 health_grace(){ HG_NOW=150; return 0; }
 switch_exit(){ exit 98; }
 retry(){ exit 99; }
@@ -239,5 +241,71 @@ done
 echo preserved
 """
         self.assertEqual(self.shell(body),"DEGRADED_REACHABLE\npreserved")
+
+    def test_passive_rx_samples(self):
+        func=SOURCE.split("flow_reset() {",1)[1].split("record_exit() {",1)[0]
+        body="flow_reset() {"+func+"""
+flow_read(){ FLOW_CUR="$RX"; [ "$RX" != missing ]; }
+uptime_s(){ echo "$NOW"; }
+journal(){ :; }
+say(){ :; }
+flow_reset
+MISSES=0; MISMATCH_SEEN=0; PROOF_UNAVAILABLE=1
+NOW=100; RX=4294967296; flow_sample
+[ "$FLOW_ACTIVE" = 0 ]
+NOW=102; RX=4294967300; flow_sample
+[ "$FLOW_ACTIVE" = 0 ]
+NOW=104; RX=4295067300; flow_sample
+[ "$FLOW_ACTIVE" = 1 ]; flow_should_defer
+# An observed wrong exit cannot be ignored just because bytes arrive.
+MISSES=1; MISMATCH_SEEN=1
+if flow_should_defer; then exit 4; fi
+MISMATCH_SEEN=0; PROOF_UNAVAILABLE=0
+if flow_should_defer; then exit 5; fi
+PROOF_UNAVAILABLE=1; flow_should_defer
+# Keep the burst alive through brief buffer pauses, then expire.
+NOW=136; RX=4295067300; flow_sample
+[ "$FLOW_ACTIVE" = 1 ]
+NOW=139; flow_sample
+[ "$FLOW_ACTIVE" = 0 ]
+if flow_should_defer; then exit 6; fi
+# Ordinary health responses cannot count as user traffic.
+NOW=148; RX=4295167300; flow_after_probe
+[ "$FLOW_ACTIVE" = 0 ]
+NOW=160; RX=4297267300; flow_after_probe
+[ "$FLOW_ACTIVE" = 1 ]; flow_should_defer
+NOW=161; RX=4; flow_sample
+[ "$FLOW_ACTIVE" = 0 ]
+NOW=163; RX=200004; flow_sample
+[ "$FLOW_ACTIVE" = 1 ]
+NOW=165; RX=missing; flow_sample
+[ "$FLOW_ACTIVE" = 0 ]
+echo OK
+"""
+        self.assertEqual(self.shell(body),"OK")
+
+    def test_active_flow_skips_due_health_probe(self):
+        # Exercise the actual dispatch from the main loop, not a copied policy.
+        block=SOURCE.split('  flow_sample\n  if [ "$NOW" -ge "$NEXT" ]',1)[1].split('  if [ -n "$B" ]',1)[0]
+        body="""
+NOW=200; NEXT=180; MISSES=0; FLOW_DEFERRED=0; FIRST_MISS=0; MISMATCH_SEEN=0; ACTIVE=1
+flow_sample(){ FLOW_ACTIVE="$ACTIVE"; }
+flow_should_defer(){ [ "$FLOW_ACTIVE" = 1 ]; }
+flow_defer(){ echo deferred; FLOW_DEFERRED=1; }
+flow_after_probe(){ :; }
+cap_logs(){ :; }
+check_stop(){ :; }
+say(){ :; }
+journal(){ :; }
+uptime_s(){ echo "$NOW"; }
+monitor_prove(){ echo proof; return 0; }
+for ACTIVE in 1 1 0; do
+  flow_sample
+  if [ "$NOW" -ge "$NEXT" ]"""+block+"""
+done
+[ "$NEXT" = 260 ]
+echo OK
+"""
+        self.assertEqual(self.shell(body),"deferred\ndeferred\nproof\nOK")
 
 if __name__=="__main__": unittest.main()

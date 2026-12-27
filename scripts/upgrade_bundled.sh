@@ -328,7 +328,7 @@ sh -n "$(chosen controller.sh)" || die "Controller syntax failed"
 if [ -s "$BASE/countries.json" ]; then "$CHECK_HELPER" list "$BASE/countries.json" >/dev/null || die "Catalog compatibility failed"; fi
 if [ -s "$BASE/personal.json" ]; then "$CHECK_HELPER" personal-count "$BASE/personal.json" >/dev/null || die "Personal catalog compatibility failed"; fi
 if [ -z "$UPDATE_FILES" ]; then
-  [ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.34' ] || die "Version check failed"
+  [ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.35' ] || die "Version check failed"
   SUCCESS=1; prune_backups || true; printf '%s\n' UPGRADE_OK; exit 0
 fi
 B=$(mktemp -d "$BASE/backup.XXXXXX") || die "Cannot create backup directory"
@@ -352,7 +352,7 @@ sync || die "Cannot flush upgrade transaction"
 for f in $UPDATE_FILES; do
   mv "$W/$f" "$BASE/$f" || die "Cannot install component: $f"
 done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.34' ] || die "Version check failed"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.35' ] || die "Version check failed"
 for f in $FILES; do
   component "$f"; matches "$BASE/$f" "$SUM" || die "Post-install checksum mismatch: $f"
 done

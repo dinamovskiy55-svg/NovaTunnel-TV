@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.34: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.35: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -201,11 +201,11 @@ if [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ] ||
 fi
 case "${1:-status}" in
 version)
-  echo 0.9.34
+  echo 0.9.35
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.34'
+  echo 'BACKEND|0.9.35'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -281,7 +281,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.34\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.35\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -446,12 +446,12 @@ net-test)
   case "$BEFORE" in ON_IPV4\ *) ;; *) echo 'NET_TEST_ERROR: VPN is not verified'; exit 0;; esac
   SESSION=$(cat "$RUN/healthy-since" 2>/dev/null) || { echo 'NET_TEST_ERROR: session unavailable'; exit 0; }
   case "$SESSION" in ''|*[!0-9]*) echo 'NET_TEST_ERROR: session unavailable'; exit 0;; esac
-  SIGNATURE=$(printf '%s\n' "$BEFORE" | cut -d' ' -f3-)
+  SIGNATURE=$(printf '%s\n' "$BEFORE" | cut -d' ' -f3-7)
   test_same_session(){
     [ ! -f "$RUN/stop" ] && [ "$SESSION" = "$(cat "$RUN/healthy-since" 2>/dev/null)" ] || return 1
     AFTER=$(/bin/sh "$SELF" status)
     case "$AFTER" in ON_IPV4\ *) ;; *) return 1;; esac
-    [ "$SIGNATURE" = "$(printf '%s\n' "$AFTER" | cut -d' ' -f3-)" ]
+    [ "$SIGNATURE" = "$(printf '%s\n' "$AFTER" | cut -d' ' -f3-7)" ]
   }
   LOCK="$BASE/.speed-lock"
   mkdir "$LOCK" 2>/dev/null || { echo 'NET_TEST_ERROR: measurement already active'; exit 0; }
@@ -512,7 +512,7 @@ speed)
   case "$BEFORE" in ON_IPV4\ *) ;; *) echo "SPEED_ERROR: VPN is not verified"; exit 0;; esac
   SESSION=$(cat "$RUN/healthy-since" 2>/dev/null) || { echo "SPEED_ERROR: session unavailable"; exit 0; }
   case "$SESSION" in ''|*[!0-9]*) echo "SPEED_ERROR: session unavailable"; exit 0;; esac
-  KEY=$(printf '%s\n' "$BEFORE" | awk 'NF==7 {print $7}')
+  KEY=$(printf '%s\n' "$BEFORE" | awk 'NF==7 || (NF==8 && $8=="P") {print $7}')
   printf '%s\n' "$KEY" | grep -Eq '^([0-9a-f]{10}|-)$' || { echo "SPEED_ERROR: relay unavailable"; exit 0; }
   LOCK="$BASE/.speed-lock"
   mkdir "$LOCK" 2>/dev/null || { echo "SPEED_ERROR: another measurement is active"; exit 0; }
@@ -550,7 +550,7 @@ speed)
   case "$END" in ''|*[!0-9]*) echo "SPEED_ERROR: timer unavailable"; exit 0;; esac
   AFTER=$(/bin/sh "$SELF" status)
   case "$AFTER" in ON_IPV4\ *) ;; *) echo "SPEED_ERROR: connection changed"; exit 0;; esac
-  [ "$SESSION" = "$(cat "$RUN/healthy-since" 2>/dev/null)" ] && [ "$(printf '%s\n' "$BEFORE" | cut -d' ' -f3-)" = "$(printf '%s\n' "$AFTER" | cut -d' ' -f3-)" ] || { echo "SPEED_ERROR: connection changed"; exit 0; }
+  [ "$SESSION" = "$(cat "$RUN/healthy-since" 2>/dev/null)" ] && [ "$(printf '%s\n' "$BEFORE" | cut -d' ' -f3-7)" = "$(printf '%s\n' "$AFTER" | cut -d' ' -f3-7)" ] || { echo "SPEED_ERROR: connection changed"; exit 0; }
   [ "$FAILED" = 0 ] || { echo "SPEED_ERROR: download incomplete or timed out"; exit 0; }
   # Aggregate bytes divided by elapsed wall time, not the sum of individual rates.
   # All streams must return HTTP 200 and their entire expected payload.
@@ -1587,6 +1587,63 @@ health_grace() {
   [ "$HG_NOW" -ge "$FIRST_MISS" ] && [ "$((HG_NOW-FIRST_MISS))" -lt 120 ]
 }
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
+# Passive receive-side evidence, not proof of egress identity or video playback.
+# Count substantial incoming bytes, not outbound retries or small keepalives.
+flow_reset() {
+  FLOW_PREV=""; FLOW_PREV_AT=0; FLOW_LAST_ACTIVE=0; FLOW_ACTIVE=0; FLOW_DEFERRED=0
+}
+flow_read() {
+  FLOW_CUR=""
+  [ -r "/sys/class/net/$TUN/statistics/rx_bytes" ] || return 1
+  read -r FLOW_CUR < "/sys/class/net/$TUN/statistics/rx_bytes" 2>/dev/null || return 1
+  case "$FLOW_CUR" in ''|*[!0-9]*) return 1;; esac
+  [ "${#FLOW_CUR}" -le 20 ]
+}
+flow_delta() {
+  # awk avoids 32-bit shell arithmetic overflow on long ARMv7 sessions.
+  awk -v old="$1" -v new="$2" -v min="$3" 'BEGIN{exit !(new+0>=old+0 && new-old>=min)}'
+}
+flow_sample() {
+  FLOW_ACTIVE=0
+  if ! flow_read; then FLOW_PREV=""; FLOW_LAST_ACTIVE=0; return 0; fi
+  if [ -n "$FLOW_PREV" ]; then
+    if [ "$NOW" -lt "$FLOW_PREV_AT" ] || ! flow_delta "$FLOW_PREV" "$FLOW_CUR" 0; then
+      FLOW_LAST_ACTIVE=0
+    elif [ "$((NOW-FLOW_PREV_AT))" -le 10 ] && flow_delta "$FLOW_PREV" "$FLOW_CUR" 65536; then
+      FLOW_LAST_ACTIVE="$NOW"
+    fi
+  fi
+  FLOW_PREV="$FLOW_CUR"; FLOW_PREV_AT="$NOW"
+  if [ "$FLOW_LAST_ACTIVE" -gt 0 ] && [ "$NOW" -ge "$FLOW_LAST_ACTIVE" ] && [ "$((NOW-FLOW_LAST_ACTIVE))" -lt 35 ]; then FLOW_ACTIVE=1; fi
+}
+# The probe itself receives at most small bounded replies. Only a much larger
+# incoming burst during a probe is evidence of other real traffic. Always
+# rebase after probing, so our own downloads cannot sustain passive mode.
+flow_after_probe() {
+  FA_NOW=$(uptime_s)
+  FLOW_ACTIVE=0
+  case "$FA_NOW" in ''|*[!0-9]*) FLOW_PREV=""; FLOW_LAST_ACTIVE=0; return 0;; esac
+  if ! flow_read; then FLOW_PREV=""; FLOW_LAST_ACTIVE=0; return 0; fi
+  if [ -n "$FLOW_PREV" ]; then
+    if [ "$FA_NOW" -lt "$FLOW_PREV_AT" ] || ! flow_delta "$FLOW_PREV" "$FLOW_CUR" 0; then
+      FLOW_LAST_ACTIVE=0
+    elif [ "$((FA_NOW-FLOW_PREV_AT))" -le 60 ] && flow_delta "$FLOW_PREV" "$FLOW_CUR" 1048576; then
+      FLOW_LAST_ACTIVE="$FA_NOW"
+    fi
+  fi
+  FLOW_PREV="$FLOW_CUR"; FLOW_PREV_AT="$FA_NOW"
+  if [ "$FLOW_LAST_ACTIVE" -gt 0 ] && [ "$FA_NOW" -ge "$FLOW_LAST_ACTIVE" ] && [ "$((FA_NOW-FLOW_LAST_ACTIVE))" -lt 35 ]; then FLOW_ACTIVE=1; fi
+}
+flow_should_defer() {
+  [ "$FLOW_ACTIVE" = 1 ] || return 1
+  # An observed wrong exit/country must still be handled even during traffic.
+  [ "$MISSES" -eq 0 ] || { [ "$MISMATCH_SEEN" = 0 ] && [ "${PROOF_UNAVAILABLE:-0}" = 1 ]; }
+}
+flow_defer() {
+  if [ "$FLOW_DEFERRED" = 0 ]; then journal "HEALTH_DEFERRED_ACTIVE_TRAFFIC"; FLOW_DEFERRED=1; fi
+  [ "$MISSES" -eq 0 ] || say DEGRADED_REACHABLE
+}
+
 record_exit() {
   if [ "$SLOT" != 00 ]; then
     PROOF_AT=$(date +%s)
@@ -1717,7 +1774,8 @@ switch_exit() {
   printf '%s\n' "$SWITCH_NOW" > "$RUN/healthy-since" || return 1
   NEXT=$((SWITCH_NOW+60))
   MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0
-  journal "EXIT_SWITCH_OK $SLOT"
+  flow_reset
+  journal "EXIT_SWITCH_OK $SLOT relay=$(printf '%.10s' "${ID:--}")"
   return 0
 }
 prove || { avoid_candidate; retry "global exit proof failed"; }
@@ -1739,11 +1797,12 @@ record_exit
 if printf '%s %s\n' "$PEER" "$PORT" > "$RUN/entry-last.tmp"; then mv "$RUN/entry-last.tmp" "$BASE/entry-last" || true; fi
 rm -f "$RUN/entry-avoid"
 BEGIN=$(uptime_s)
-case "$START_UPTIME:$BEGIN" in *[!0-9:]*|:*|*:) journal "CONNECTED $SLOT";; *) journal "CONNECTED $SLOT startup_seconds=$((BEGIN-START_UPTIME))";; esac
+case "$START_UPTIME:$BEGIN" in *[!0-9:]*|:*|*:) journal "CONNECTED $SLOT";; *) journal "CONNECTED $SLOT startup_seconds=$((BEGIN-START_UPTIME)) relay=$(printf '%.10s' "${ID:--}")";; esac
 case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
 if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
 NEXT=$((BEGIN+60))
 MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0
+flow_reset
 SWITCH_COUNT=0; SWITCH_WINDOW="$BEGIN"
 while :; do
   check_stop
@@ -1771,33 +1830,53 @@ while :; do
   case "$(local_link_state "$NET")" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
   ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
   ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || retry "peer route changed"
-  if [ "$NOW" -ge "$NEXT" ]; then
+  flow_sample
+  if [ "$NOW" -ge "$NEXT" ] && flow_should_defer; then
+    # Keep NEXT due; on the first quiet interval active checking resumes.
+    flow_defer
+  elif [ "$NOW" -ge "$NEXT" ]; then
+    if [ "$FLOW_DEFERRED" = 1 ]; then journal "HEALTH_RESUMED_IDLE"; FLOW_DEFERRED=0; fi
     cap_logs
     if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
     if monitor_prove; then
+      flow_after_probe
       check_stop
       [ "$MISSES" -eq 0 ] || journal "HEALTH_RESTORED misses=$MISSES"
       MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0
       PROBE_GAP=60
       NEXT=$(($(uptime_s)+PROBE_GAP))
     else
+      flow_after_probe
       check_stop
       if [ "$MISSES" -eq 0 ]; then FIRST_MISS=$(uptime_s); fi
       [ "${PROOF_UNAVAILABLE:-0}" = 1 ] || MISMATCH_SEEN=1
       MISSES=$((MISSES+1))
       journal "HEALTH_MISS attempt=$MISSES primary_unavailable=${PROOF_UNAVAILABLE:-0} reason=${PROOF_REASON:-unknown}"
+      if flow_should_defer; then
+        flow_defer
+        NEXT=$(uptime_s)
+        continue
+      fi
       if [ "$MISSES" -ge 3 ]; then
         if health_grace; then
+          flow_after_probe
           check_stop
           journal "HEALTH_WEB_OK_GEO_UNVERIFIED elapsed=$((HG_NOW-FIRST_MISS))"
           say DEGRADED_REACHABLE
           NEXT=$((HG_NOW+15))
           continue
         fi
+        flow_after_probe
+        if flow_should_defer; then
+          flow_defer
+          NEXT=$(uptime_s)
+          continue
+        fi
         journal "HEALTH_RECOVERY_REQUIRED no_grace"
         WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
         check_stop
-        if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
+        if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then journal "HEALTH_WITNESS_ENTRY_UNVERIFIED"; touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
+        journal "HEALTH_WITNESS_ENTRY_OK"
         WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
         check_stop
         if [ "$SLOT" = 00 ]; then
@@ -1806,6 +1885,7 @@ while :; do
           WIP=$(printf '%s\n' "$WITNESS" | trace_ip)
           WLOC=$(printf '%s\n' "$WITNESS" | grep '^loc=' | head -n1 | cut -d= -f2)
           if [ -z "$WIP" ] || [ "$WIP" = "$ENTRY" ] || [ "$WLOC" != "$WANT" ]; then
+            if [ -z "$WIP" ]; then journal "HEALTH_WITNESS_EXIT_UNAVAILABLE"; else journal "HEALTH_WITNESS_EXIT_MISMATCH"; fi
             if switch_exit; then continue; fi
             avoid_candidate; retry "exit unverified"
           fi
@@ -1839,7 +1919,11 @@ while :; do
   fi
   if [ "$MISSES" -eq 0 ]; then
     SHORT="-"; if [ -n "$ID" ]; then SHORT=$(printf '%.10s' "$ID"); fi
-    say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT $SHORT"
+    if [ "$FLOW_ACTIVE" = 1 ]; then
+      say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT $SHORT P"
+    else
+      say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT $SHORT"
+    fi
   fi
   sleep 2
 done

@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.34 — release
+# NovaTunnel TV 0.9.35 — release
+
+## 0.9.35: Traffic-aware health monitoring
+
+After the initial exit proof, observe meaningful TUN receive traffic, local processes and routes. Defer scheduled external health probes during active receive traffic and resume due checks after a 35-second quiet window. Known identity mismatches and process/route failures retain recovery. The UI labels the last verified country instead of claiming continuously fresh identity. Traffic is not evidence that IP or country has remained unchanged. Physical TV validation required.
 
 ## 0.9.34: Playback continuity
 
