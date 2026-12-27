@@ -19,9 +19,10 @@ class SetupTest(unittest.TestCase):
             root = pathlib.Path(d)
             base, src, files = (root/x for x in ("base","bundle","fixtures"))
             src.mkdir(); files.mkdir()
-            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.7.4;; status) echo OFF;; catalog) echo BACKEND\\|0.7.4;; esac\n")
+            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.9.2;; status) echo OFF;; catalog) echo BACKEND\\|0.9.2;; esac\n")
             (src/"catalog-tool").write_text("#!/bin/sh\nexit 0\n")
             (src/"catalog-tool-armv7").write_text("#!/bin/sh\nexit 0\n")
+            (src/"seed.json").write_text("[]")
             xray = files/"xray"; xray.write_text("#!/bin/sh\nexit 0\n")
             aether = files/"aether"
             aether.write_text("""#!/bin/sh
@@ -38,7 +39,7 @@ while :; do sleep 1; done
             shell=SOURCE.replace("BASE=/var/lib/novatunnel-tv","BASE="+shlex.quote(str(base)))
             shell=shell.replace(SRC_PATH,str(src)).replace(SECOND_PATH,str(root/"missing"))
             shell=shell.replace("[ -c /dev/net/tun ]","true")
-            for token,name in (("@CONTROLLER_SHA@","controller.sh"),("@CATALOG_SHA@","catalog-tool"),("@CATALOG_ARM_SHA@","catalog-tool-armv7")):
+            for token,name in (("@CONTROLLER_SHA@","controller.sh"),("@CATALOG_SHA@","catalog-tool"),("@CATALOG_ARM_SHA@","catalog-tool-armv7"),("@SEED_SHA@","seed.json")):
                 shell=shell.replace(token,hashlib.sha256((src/name).read_bytes()).hexdigest())
             for line in SOURCE.splitlines():
                 if line.startswith("fetch "):
@@ -80,7 +81,7 @@ curl(){
             if mode=="route": mocks=mocks.replace("*) return 0;;","*) echo '0.0.0.0/1 dev novatvtest';;")
             shell=shell.replace("export PATH","export PATH\nFIXTURES="+shlex.quote(str(files))+"\n"+mocks)
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=20)
-            names=("xray","aether","hev","catalog-tool","controller.sh","aether-masque.toml")
+            names=("xray","aether","hev","catalog-tool","controller.sh","aether-masque.toml","seed.json")
             if mode in ("ok","small"):
                 self.assertEqual(p.returncode,0,p.stdout+p.stderr)
                 for f in names: self.assertTrue((base/f).is_file(),f)
@@ -109,7 +110,7 @@ curl(){
     def test_fresh_setup(self): self.run_case("ok")
     def test_armv7_setup(self): self.run_case("ok","armv7l")
     def test_wifi_arm64(self): self.run_case("ok","aarch64","wlan0")
-    def test_wifi_armv7(self): self.run_case("ok","armv7l","wlan0")
+    def test_wifi_armv7(self): self.run_case("ok","armv7l","wlan1")
     def test_small_partition(self): self.run_case("small","armv7l")
     def test_low_space(self): self.run_case("space")
     def test_checksum_failure(self): self.run_case("hash")

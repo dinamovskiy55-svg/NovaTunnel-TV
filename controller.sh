@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.7.4: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.2: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -9,14 +9,23 @@ BASE=/var/lib/novatunnel-tv
 RUN="$BASE/run"
 SELF="$BASE/controller.sh"
 PEER=162.159.198.2
+ALT_PEER=162.159.198.1
 TUN=novatvtest
 [ "$(id -u)" = 0 ] || { echo "ERROR: root required"; exit 1; }
 [ -d "$BASE" ] || { echo "ERROR: install controller first"; exit 1; }
+PUBLIC="$BASE/countries.json"
+if [ ! -s "$PUBLIC" ] && [ -s "$BASE/seed.json" ]; then PUBLIC="$BASE/seed.json"; fi
 say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state"; }
+journal() (
+  J="$BASE/events.log"; TMP="$BASE/.events.tmp"
+  { if [ -f "$J" ]; then tail -n 199 "$J"; fi; printf "%s | %s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; } > "$TMP" && mv "$TMP" "$J" || true
+)
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
+# Local evidence only: no external traffic outside the tunnel.
 # Accept a single unambiguous IPv4 default via a physical LAN/Wi-Fi device.
 network_path() {
-  ip -4 route show default | awk '
+  ROUTES=$(ip -4 route show default) || return 1
+  printf '%s\n' "$ROUTES" | awk '
     $1=="default" {
       n++; g=""; d=""; bad=0; gc=0; dc=0
       for(i=2;i<=NF;i++){
@@ -31,51 +40,141 @@ network_path() {
     }
     END{if(n==1&&ok==1)print gw,dev;else exit 1}'
 }
+local_link_state() {
+  NPATH=$(network_path) || { echo NO_ROUTE; return; }
+  DEV=$(printf '%s\n' "$NPATH" | awk '{print $2}')
+  CARRIER=""
+  if [ -r "/sys/class/net/$DEV/carrier" ]; then read -r CARRIER < "/sys/class/net/$DEV/carrier" 2>/dev/null || CARRIER=""; fi
+  if [ "$CARRIER" = 0 ]; then echo DOWN; else echo READY; fi
+}
 case "${1:-status}" in
 version)
-  echo 0.7.4
+  echo 0.9.2
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.7.4'
+  echo 'BACKEND|0.9.2'
   echo 'HEALTH|1'
-  if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
+  echo 'LIVE_REFRESH|1'
+  echo 'PERSONAL|1'
+  echo 'SUBSCRIPTIONS|1'
+  if [ -s "$BASE/personal.json" ]; then "$BASE/catalog-tool" personal-count "$BASE/personal.json"; else echo 'PRIVATE|0'; fi
+  echo 'DNS|OFF'
+  if [ "$PUBLIC" = "$BASE/seed.json" ]; then echo "SEED|1"; fi
+  if [ -s "$PUBLIC" ]; then "$BASE/catalog-tool" list "$PUBLIC"; fi
+  exit 0 ;;
+personal-import|personal-clear)
+  # Local, explicit action only; no URL fetch, no command interpolation.
+  mkdir "$RUN" 2>/dev/null || { echo 'PERSONAL|BUSY'; exit 0; }
+  trap 'rm -f "$RUN/personal.new"; rmdir "$RUN" 2>/dev/null || true' EXIT
+  trap 'exit 1' INT TERM HUP
+  if [ "$1" = personal-clear ]; then
+    [ "$#" = 1 ] || { echo 'PERSONAL|INVALID'; exit 0; }
+    rm -f "$BASE/personal.json" || { echo 'PERSONAL|FAILED'; exit 0; }
+    echo 'PERSONAL|OK'; exit 0
+  fi
+  [ "$#" = 2 ] || { echo 'PERSONAL|INVALID'; exit 0; }
+  TOKEN="$2"
+  [ -n "$TOKEN" ] && [ "$(printf '%s' "$TOKEN" | wc -c)" -le 16384 ] || { echo 'PERSONAL|INVALID'; exit 0; }
+  case "$TOKEN" in *[!0-9a-f]*) echo 'PERSONAL|INVALID'; exit 0;; esac
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) echo 'PERSONAL|FAILED'; exit 0;; esac
+  [ "$FREE" -ge 34816 ] || { echo 'PERSONAL|FAILED'; exit 0; }
+  "$BASE/catalog-tool" personal-import "$TOKEN" "$RUN/personal.new" >/dev/null 2>&1 || { echo 'PERSONAL|INVALID'; exit 0; }
+  mv "$RUN/personal.new" "$BASE/personal.json" || { echo 'PERSONAL|FAILED'; exit 0; }
+  echo 'PERSONAL|OK'
+  exit 0 ;;
+diagnostics)
+  printf 'Controller: 0.9.2\nArchitecture: %s\n' "$(uname -m)"
+  printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
+  printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
+  awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
+  df -Pk "$BASE" | awk 'END{if($4 ~ /^[0-9]+$/)printf "Available storage: %.0f MiB\n",$4/1024}'
+  if [ "$PUBLIC" = "$BASE/seed.json" ]; then echo "Catalog: bundled public seed"; elif [ -s "$PUBLIC" ]; then echo "Catalog: cached public list"; else echo "Catalog: unavailable"; fi
+  for f in xray aether hev catalog-tool; do
+    if [ -x "$BASE/$f" ] && [ ! -L "$BASE/$f" ]; then printf '%s: present\n' "$f"; else printf '%s: missing or unsafe\n' "$f"; fi
+  done
+  if [ -d "$RUN" ]; then echo "Session lock: active"; echo "Core version probe: disconnect VPN first"; else
+    echo "Session lock: idle"
+    if [ -x "$BASE/xray" ] && [ ! -L "$BASE/xray" ]; then "$BASE/xray" version 2>/dev/null | head -n 1 | cut -c 1-160; fi
+    if [ -x "$BASE/aether" ] && [ ! -L "$BASE/aether" ]; then "$BASE/aether" --version 2>/dev/null | head -n 1 | cut -c 1-160; fi
+  fi
+  echo 'Bundled HEV: 2.21.0 (installed binary version not independently queried)'
+  echo 'IPv4 only; no kill switch or DNS/IPv6 enforcement.'
+  exit 0 ;;
+history)
+  if [ -f "$BASE/events.log" ]; then tail -n 20 "$BASE/events.log"; else echo 'No connection events yet'; fi
+  exit 0 ;;
+dns)
+  echo 'ERROR: custom DNS disabled for compatibility'
+  exit 0 ;;
+next)
+  echo 'ERROR: disconnect and choose a server manually'
   exit 0 ;;
 health)
   SLOT="${2:-}"
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
-  [ -s "$BASE/countries.json" ] || { echo "ERROR: catalog missing"; exit 0; }
-  "$BASE/catalog-tool" health "$BASE/countries.json" "$SLOT" "$BASE/health-v2.tsv" || echo "ERROR: health list unavailable"
+  LIST="$PUBLIC"; [ "$SLOT" != ZZ ] || LIST="$BASE/personal.json"
+  [ -s "$LIST" ] || { echo "ERROR: catalog missing"; exit 0; }
+  OFFSET="${3:-0}"
+  case "$OFFSET" in ''|*[!0-9]*) echo "ERROR: invalid list page"; exit 0;; esac
+  [ "$OFFSET" -le 20000 ] || { echo "ERROR: invalid list page"; exit 0; }
+  "$BASE/catalog-tool" health "$LIST" "$SLOT" "$BASE/health-v2.tsv" "$OFFSET" || echo "ERROR: health list unavailable"
   exit 0 ;;
 scan)
   SLOT="${2:-}"
-  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
-  [ -s "$BASE/countries.json" ] || { echo "ERROR: catalog missing"; exit 0; }
+  SCAN_MODE="${3:-full}"
+  case "$SCAN_MODE" in quick|speed|full) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && [ "$SLOT" != ZZ ] || { echo "ERROR: choose country"; exit 0; }
+  [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
   say "SCANNING $SLOT 0 0"
-  nohup /bin/sh "$SELF" scan-worker "$SLOT" </dev/null > "$RUN/worker.log" 2>&1 &
+  nohup /bin/sh "$SELF" scan-worker "$SLOT" "$SCAN_MODE" </dev/null > "$RUN/worker.log" 2>&1 &
   echo "SCANNING $SLOT 0 0"
   exit 0 ;;
 prune)
-  SLOT="${2:-}"
-  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
-  if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
-  say PRUNING
-  printf '%s\n' "$$" > "$RUN/pid"
-  trap 'rm -f "$RUN/pruned.json" "$RUN/state" "$RUN/pid" "$RUN/stop" "$RUN/state.tmp"; rmdir "$RUN" 2>/dev/null || true' EXIT
-  trap 'exit 1' INT TERM HUP
-  N=$("$BASE/catalog-tool" prune "$BASE/countries.json" "$SLOT" "$BASE/health-v2.tsv" "$RUN/pruned.json") || { echo "ERROR: cannot prune (catalog must remain nonempty)"; exit 0; }
-  case "$N" in ''|*[!0-9]*) echo "ERROR: invalid prune result"; exit 0;; esac
-  if [ "$N" -gt 0 ]; then
-    cp "$BASE/countries.json" "$BASE/countries.before-prune.new" && mv "$BASE/countries.before-prune.new" "$BASE/countries.before-prune.json" && mv "$RUN/pruned.json" "$BASE/countries.json" || { echo "ERROR: catalog update failed"; exit 0; }
-  fi
-  echo "PRUNED $N"
+  echo 'ERROR: destructive pruning disabled; use display filter'
   exit 0 ;;
 scan-worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${2:-}"
-  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || exit 1
+  SCAN_MODE="${3:-full}"
+  case "$SCAN_MODE" in quick|speed|full) ;; *) exit 1;; esac
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && [ "$SLOT" != ZZ ] || exit 1
   printf '%s\n' "$$" > "$RUN/pid" ;;
+subscription-request)
+  [ "$#" = 2 ] || { echo 'SUB|INVALID'; exit 0; }
+  S=$(/bin/sh "$SELF" status)
+  # Never replace the personal pool while that pool itself is in use.
+  case "$S" in 'ON_IPV4 U'*' ZZ '*) echo 'SUB|UNAVAILABLE'; exit 0;; 'ON_IPV4 U'*) ;; *) echo 'SUB|UNAVAILABLE'; exit 0;; esac
+  [ -s "$RUN/healthy-since" ] && [ ! -f "$RUN/stop" ] || { echo 'SUB|UNAVAILABLE'; exit 0; }
+  case "$2" in ''|*[!0-9a-f]*) echo 'SUB|INVALID'; exit 0;; esac
+  [ "${#2}" -le 4096 ] || { echo 'SUB|INVALID'; exit 0; }
+  if [ -f "$RUN/sub-request" ] || [ "$(cat "$RUN/sub-state" 2>/dev/null)" = RUNNING ]; then echo 'SUB|RUNNING'; exit 0; fi
+  URL=$("$BASE/catalog-tool" subscription-url "$2" 2>/dev/null) || { echo 'SUB|INVALID'; exit 0; }
+  (set -C; printf '%s\n' "$URL" > "$RUN/sub-request") 2>/dev/null || { echo 'SUB|UNAVAILABLE'; exit 0; }
+  echo 'SUB|QUEUED'
+  exit 0 ;;
+subscription-status)
+  if [ -f "$RUN/sub-request" ]; then echo 'SUB|QUEUED'; exit 0; fi
+  SUB=$(cat "$RUN/sub-state" 2>/dev/null) || SUB=IDLE
+  case "$SUB" in RUNNING|OK|FAILED|CANCELLED) ;; *) SUB=IDLE;; esac
+  printf 'SUB|%s\n' "$SUB"
+  exit 0 ;;
+refresh-live)
+  S=$(/bin/sh "$SELF" status)
+  case "$S" in 'ON_IPV4 U'*) ;; *) echo 'LIVE|UNAVAILABLE'; exit 0;; esac
+  [ -s "$RUN/healthy-since" ] && [ ! -f "$RUN/stop" ] || { echo 'LIVE|UNAVAILABLE'; exit 0; }
+  if [ -f "$RUN/live-request" ] || [ "$(cat "$RUN/live-state" 2>/dev/null)" = RUNNING ]; then echo 'LIVE|RUNNING'; exit 0; fi
+  touch "$RUN/live-request" || { echo 'LIVE|UNAVAILABLE'; exit 0; }
+  echo 'LIVE|QUEUED'
+  exit 0 ;;
+refresh-live-status)
+  if [ -f "$RUN/live-request" ]; then echo 'LIVE|QUEUED'; exit 0; fi
+  LIVE=$(cat "$RUN/live-state" 2>/dev/null) || LIVE=IDLE
+  case "$LIVE" in RUNNING|OK|FAILED|CANCELLED) ;; *) LIVE=IDLE;; esac
+  printf 'LIVE|%s\n' "$LIVE"
+  exit 0 ;;
 refresh-list)
   [ -x "$BASE/catalog-tool" ] || { echo "ERROR: catalog helper missing"; exit 0; }
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
@@ -180,7 +279,7 @@ status)
 stop)
   if [ -d "$RUN" ]; then touch "$RUN/stop"; echo "STOP_REQUESTED"
   else
-    if ip link show "$TUN" >/dev/null 2>&1 || [ -n "$(ip -4 route show exact 0.0.0.0/1)" ] || [ -n "$(ip -4 route show exact 128.0.0.0/1)" ] || [ -n "$(ip -4 route show exact "$PEER/32")" ]; then
+    if ip link show "$TUN" >/dev/null 2>&1 || [ -n "$(ip -4 route show exact 0.0.0.0/1)" ] || [ -n "$(ip -4 route show exact 128.0.0.0/1)" ] || [ -n "$(ip -4 route show exact "$PEER/32")" ] || [ -n "$(ip -4 route show exact "$ALT_PEER/32")" ]; then
       echo "ERROR: inspect remaining routes through SSH"
     else
       rm -f "$BASE/last-state"
@@ -194,10 +293,14 @@ start|start-long)
   SLOT="${2:-00}"
   PIN="${3:-}"
   valid_slot "$SLOT" || { echo "ERROR: invalid server slot"; exit 0; }
-  if [ -n "$PIN" ]; then
-    [ "$1" = start-long ] && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && printf '%s\n' "$PIN" | grep -Eq '^[0-9a-f]{10}$' || { echo "ERROR: invalid manual selection"; exit 0; }
+  if [ "$SLOT" = 00 ]; then
+    [ -z "$PIN" ] || { echo "ERROR: invalid manual selection"; exit 0; }
+  else
+    [ "$SLOT" != AA ] && [ "$1" = start-long ] && printf '%s\n' "$PIN" | grep -Eq '^[0-9a-f]{10}$' || { echo "ERROR: choose a server manually"; exit 0; }
   fi
-  if [ "$SLOT" != 00 ] && [ ! -s "$BASE/countries.json" ]; then echo "ERROR: server missing"; exit 0; fi
+  if [ "$SLOT" = ZZ ]; then
+    [ -s "$BASE/personal.json" ] || { echo "ERROR: personal catalog missing"; exit 0; }
+  elif [ "$SLOT" != 00 ] && [ ! -s "$PUBLIC" ]; then echo "ERROR: server missing"; exit 0; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop or inspect current session"; exit 0; fi
   if [ -n "$PIN" ]; then
     printf '%s\n' "$PIN" > "$RUN/pin" || { rm -f "$RUN/pin"; rmdir "$RUN"; echo "ERROR: cannot save selection"; exit 0; }
@@ -217,8 +320,9 @@ supervisor)
   printf '%s\n' "$$" > "$RUN/pid"
   RESULT="ERROR: recovery supervisor stopped"
   finish_supervisor() {
+    journal "SESSION_END $RESULT"
     printf '%s\n' "$RESULT" > "$BASE/last-state"
-    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed" "$RUN/pin"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed" "$RUN/pin" "$RUN/next" "$RUN/recent.tmp" "$RUN/live-request" "$RUN/live-state" "$RUN/live-links" "$RUN/live-catalog" "$RUN/entry-avoid" "$RUN/entry-last.tmp" "$RUN/sub-request" "$RUN/sub-state" "$RUN/sub-body" "$RUN/sub-new" "$RUN/sub-http"
     rmdir "$RUN" || true
   }
   trap finish_supervisor EXIT
@@ -238,6 +342,25 @@ supervisor)
       "RETRY: "*) ;;
       *) break;;
     esac
+    journal "RECOVERY $RESULT"
+    # If the physical link or default route disappeared, wait without
+    # accusing relays or sending a direct external network probe.
+    LINK=$(local_link_state)
+    case "$LINK" in DOWN|NO_ROUTE)
+      WAIT_NET=60
+      journal "LOCAL_NETWORK_WAIT $LINK"
+      say "LINK_WAIT $LINK"
+      while [ "$WAIT_NET" -gt 0 ] && [ ! -f "$RUN/stop" ]; do
+        sleep 1
+        LINK=$(local_link_state)
+        case "$LINK" in DOWN|NO_ROUTE) ;; *) break;; esac
+        WAIT_NET=$((WAIT_NET-1))
+      done
+      if [ -f "$RUN/stop" ]; then RESULT=OFF; break; fi
+      case "$LINK" in DOWN|NO_ROUTE) RESULT="ERROR: local network unavailable"; break;; esac
+      say "RECONNECTING 1 3"
+      ;;
+    esac
     # Worker finished network cleanup before requesting a retry.
     if [ -f "$RUN/stop" ]; then RESULT=OFF; break; fi
     if [ -s "$RUN/healthy-since" ]; then
@@ -245,8 +368,13 @@ supervisor)
       NOW=$(awk '{print int($1)}' /proc/uptime)
       case "$NOW:$SINCE" in *[!0-9:]*|:*|*:) ;; *) if [ "$((NOW-SINCE))" -ge 300 ]; then RETRIES=0; rm -f "$RUN/avoid"; if [ -s "$RUN/last-failed" ]; then cp "$RUN/last-failed" "$RUN/avoid"; fi; fi;; esac
     fi
+    if [ "$RESULT" = "RETRY: next requested" ]; then
+      RETRIES=0
+      say "RECONNECTING 1 3"
+      continue
+    fi
     RETRIES=$((RETRIES+1))
-    if [ "$RETRIES" -gt 3 ]; then if [ -f "$RUN/pin" ]; then RESULT="ERROR: selected server unavailable; choose another or automatic"; else RESULT="ERROR: automatic reconnect exhausted"; fi; break; fi
+    if [ "$RETRIES" -gt 3 ]; then if [ -f "$RUN/pin" ]; then RESULT="ERROR: selected server unavailable; choose another"; else RESULT="ERROR: automatic reconnect exhausted"; fi; break; fi
     DELAY=$((RETRIES*10))
     say "RECONNECTING $RETRIES 3"
     while [ "$DELAY" -gt 0 ] && [ ! -f "$RUN/stop" ]; do sleep 1; DELAY=$((DELAY-1)); done
@@ -261,7 +389,7 @@ worker)
   if [ "${4:-}" != supervised ]; then printf '%s\n' "$$" > "$RUN/pid"; fi ;;
 *) echo "ERROR: unknown action"; exit 1 ;;
 esac
-A="" X="" H="" P="" R1="" R2=""
+A="" X="" H="" P="" R1="" R2="" L="" B=""
 FAIL="OFF"
 ACTION="$1"
 SUPERVISED=0
@@ -272,8 +400,73 @@ remove_route() {
   [ -n "$CURRENT" ] || return 0
   case " $CURRENT " in *" $* "*) ip route del "$DEST" "$@" ;; *) return 1 ;; esac
 }
+# Optional work must not compete with playback on memory-constrained TVs.
+# MemAvailable (not MemFree) is a kernel estimate. Missing/invalid data
+# disables the optional task, not the existing VPN connection.
+optional_memory_ok() {
+  awk -v min="$1" '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ && $3=="kB" {n++; if($2>=min) ok=1} END{exit !(n==1 && ok==1)}' /proc/meminfo
+}
+stop_standby() {
+  if [ -n "$B" ]; then kill "$B" 2>/dev/null || true; wait "$B" 2>/dev/null || true; B=""; fi
+}
+# Verify at most two alternatives, one temporary Xray at a time.
+# The standby listener never changes routes or the active SOCKS endpoint.
+standby_probe() (
+  SP=""
+  standby_finish() {
+    trap - EXIT INT TERM HUP
+    if [ -n "$SP" ]; then kill "$SP" 2>/dev/null || true; wait "$SP" 2>/dev/null || true; fi
+    rm -f "$RUN/standby.json"
+  }
+  trap standby_finish EXIT
+  trap 'exit 1' INT TERM HUP
+  # Refuse to start when the dedicated port is already in use.
+  if awk 'FNR>1 && $2 ~ /:4969$/ && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then exit 1; fi
+  NPROBE=0
+  for SC in "$RUN"/candidate-*.json; do
+    [ ! -f "$RUN/stop" ] && [ ! -f "$RUN/next" ] || exit 0
+    [ -s "$SC" ] || continue
+    read -r SC_COUNTRY SC_ID < "${SC%.json}.meta" || continue
+    [ "$SC_ID" != "$ID" ] || continue
+    printf '%s\n' "$SC_ID" | grep -Eq '^[0-9a-f]{64}$' || continue
+    [ "$SLOT" = AA ] || [ "$SLOT" = ZZ ] || [ "$SC_COUNTRY" = "$SLOT" ] || continue
+    if [ -f "$RUN/avoid" ] && grep -Fxq "$SC_ID" "$RUN/avoid"; then continue; fi
+    NPROBE=$((NPROBE+1))
+    [ "$NPROBE" -le 2 ] || break
+    optional_memory_ok 163840 || exit 0
+    "$BASE/catalog-tool" standby-config "$SC" "$RUN/standby.json" || continue
+    ./xray run -test -c "$RUN/standby.json" >/dev/null 2>&1 || continue
+    ./xray run -c "$RUN/standby.json" >/dev/null 2>&1 &
+    SP=$!
+    sleep 2
+    if kill -0 "$SP" 2>/dev/null; then
+      SD=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18793 --max-time 5 --max-filesize 65536 "$TRACE") || SD=""
+      SIP=$(printf '%s\n' "$SD" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      SLOC=$(printf '%s\n' "$SD" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+      if [ -n "$SIP" ] && [ "$SIP" != "$ENTRY" ] && [ "$SLOC" = "$SC_COUNTRY" ]; then
+        ST=$(awk '{print int($1)}' /proc/uptime)
+        case "$ST" in ''|*[!0-9]*) ;; *) printf '%s\n' "$ST" > "$RUN/standby-$SC_ID.ok";; esac
+      fi
+    fi
+    kill "$SP" 2>/dev/null || true
+    wait "$SP" 2>/dev/null || true
+    SP=""
+  done
+  exit 0
+)
+standby_fresh() {
+  [ -f "$RUN/standby-$1.ok" ] || return 1
+  read -r ST < "$RUN/standby-$1.ok" || return 1
+  SN=$(awk '{print int($1)}' /proc/uptime)
+  case "$ST:$SN" in *[!0-9:]*|:*|*:) return 1;; esac
+  [ "$SN" -ge "$ST" ] && [ "$((SN-ST))" -lt 300 ]
+}
 cleanup() {
   trap - EXIT INT TERM HUP
+  stop_standby
+  rm -f "$RUN"/standby-*.ok "$RUN/standby.json"
+  if [ -n "$L" ]; then kill "$L" 2>/dev/null || true; wait "$L" 2>/dev/null || true; L=""; fi
+  rm -f "$RUN/live-request" "$RUN/live-state" "$RUN/live-links" "$RUN/live-catalog" "$RUN/sub-request" "$RUN/sub-state" "$RUN/sub-body" "$RUN/sub-new" "$RUN/sub-http"
   if [ "$ACTION" != scan-worker ]; then say RESTORING; fi
   [ -z "$R1" ] || remove_route 0.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
   [ -z "$R2" ] || remove_route 128.0.0.0/1 dev "$TUN" || FAIL="ERROR: route cleanup failed"
@@ -284,12 +477,12 @@ cleanup() {
     [ -z "$PID" ] || wait "$PID" 2>/dev/null || true
   done
   [ -z "$P" ] || remove_route "$PEER/32" via "$GW" dev "$IFACE" || FAIL="ERROR: peer route cleanup failed"
-  rm -f "$RUN"/candidate-*.json "$RUN"/candidate-*.meta
+  rm -f "$RUN"/candidate-*.json "$RUN"/candidate-*.meta "$RUN/scan-plan" "$RUN/scan-history.tmp"
   if [ "$SUPERVISED" = 1 ]; then
     printf '%s\n' "$FAIL" > "$RUN/session-result"
   else
     printf '%s\n' "$FAIL" > "$BASE/last-state"
-    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/entry-avoid" "$RUN/entry-last.tmp"
     rmdir "$RUN" || true
   fi
 }
@@ -305,6 +498,85 @@ avoid_candidate() {
   if printf '%s\n' "${ID:-}" | grep -Eq '^[0-9a-f]{64}$'; then printf '%s\n' "$ID" >> "$RUN/avoid"; printf '%s\n' "$ID" > "$RUN/last-failed"; fi
 }
 check_stop() { [ ! -f "$RUN/stop" ] || exit 0; }
+# Sequential, bounded fallback. Only two fixed upstream WARP peers.
+# Never touch a route owned by another process, and stop if cleanup fails.
+open_entry() {
+  TRY=0
+  PRIMARY="$PEER"; FIRST="$PRIMARY"; SECOND="$ALT_PEER"; PREFERRED_PORT=500
+  if [ -s "$BASE/entry-last" ] && [ ! -f "$RUN/entry-avoid" ]; then
+    SAVED_PEER=""; SAVED_PORT=""; EXTRA=""
+    read -r SAVED_PEER SAVED_PORT EXTRA < "$BASE/entry-last" || SAVED_PEER=""
+    if [ -z "$EXTRA" ]; then
+      case "$SAVED_PORT" in 500|443|1701)
+        case "$SAVED_PEER" in
+          "$PRIMARY") PREFERRED_PORT="$SAVED_PORT";;
+          "$ALT_PEER") FIRST="$ALT_PEER"; SECOND="$PRIMARY"; PREFERRED_PORT="$SAVED_PORT";;
+        esac;;
+      esac
+    fi
+  fi
+  for GATEWAY in "$FIRST" "$SECOND"; do
+    check_stop
+    PEER="$GATEWAY"
+    EXISTING=$(ip -4 route show exact "$PEER/32") || die "peer route inspection failed"
+    [ -z "$EXISTING" ] || die "peer route already exists"
+    ip route add "$PEER/32" via "$GW" dev "$IFACE" || die "peer route failed"
+    P=1
+    PORTS="500 443 1701"
+    if [ "$GATEWAY" = "$FIRST" ]; then
+      case "$PREFERRED_PORT" in 443) PORTS="443 500 1701";; 1701) PORTS="1701 500 443";; esac
+    fi
+    for PORT in $PORTS; do
+      check_stop
+      TRY=$((TRY+1))
+      say "ENTRY_CHECK $TRY 6"
+      journal "ENTRY_TRY peer=$PEER port=$PORT"
+      ./aether --masque --peer "$PEER:$PORT" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" >> aether.log 2>&1 &
+      A=$!
+      ATTEMPT=0
+      while [ "$ATTEMPT" -lt 3 ]; do
+        check_stop
+        kill -0 "$A" 2>/dev/null || break
+        ENTRY_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 4 --max-filesize 65536 "$TRACE") || ENTRY_DATA=""
+        check_stop
+        if printf '%s\n' "$ENTRY_DATA" | grep -q '^warp=on$'; then
+          ENTRY=$(printf '%s\n' "$ENTRY_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+          if [ -n "$ENTRY" ]; then journal "ENTRY_OK peer=$PEER port=$PORT"; return 0; fi
+        fi
+        ATTEMPT=$((ATTEMPT+1))
+        [ "$ATTEMPT" -ge 3 ] || sleep 2
+      done
+      kill "$A" 2>/dev/null || true
+      wait "$A" 2>/dev/null || true
+      A=""
+      journal "ENTRY_UNVERIFIED peer=$PEER port=$PORT"
+    done
+    remove_route "$PEER/32" via "$GW" dev "$IFACE" || die "peer route cleanup failed"
+    EXISTING=$(ip -4 route show exact "$PEER/32") || die "peer cleanup inspection failed"
+    [ -z "$EXISTING" ] || die "peer route cleanup failed"
+    P=""
+  done
+  return 1
+}
+# Run-lock owner is the only scan writer; compact only when necessary.
+cap_scan_logs() {
+  for F in health-v2.tsv scan-quick.tsv scan-speed.tsv; do
+    [ -f "$BASE/$F" ] || continue
+    NBYTES=$(stat -c %s "$BASE/$F" 2>/dev/null) || continue
+    case "$NBYTES" in ''|*[!0-9]*) continue;; esac
+    if [ "$NBYTES" -gt 4194304 ]; then
+      tail -n 25000 "$BASE/$F" > "$RUN/scan-history.tmp" && mv "$RUN/scan-history.tmp" "$BASE/$F" || die "cannot compact scan history"
+    fi
+  done
+}
+cap_logs() {
+  for F in aether.log xray.log hev.log; do
+    [ -f "$BASE/$F" ] || continue
+    NBYTES=$(stat -c %s "$BASE/$F" 2>/dev/null) || continue
+    case "$NBYTES" in ""|*[!0-9]*) continue;; esac
+    if [ "$NBYTES" -gt 262144 ]; then : > "$BASE/$F"; fi
+  done
+}
 cd "$BASE" || die "controller directory unavailable"
 for f in xray aether hev; do [ -x "$BASE/$f" ] || die "$f missing"; done
 [ -s "$BASE/aether-masque.toml" ] || die "MASQUE identity missing"
@@ -312,35 +584,36 @@ case "$(uname -m)" in aarch64|armv7l|armv7) ;; *) die "unsupported architecture"
 [ -c /dev/net/tun ] || die "TUN missing"
 [ -x /usr/bin/nohup ] || die "nohup missing"
 if ip link show "$TUN" >/dev/null 2>&1; then die "test TUN already exists"; fi
-# Resolve active physical route at every start/retry.
+# Resolve current physical route before touching network state.
 NET=$(network_path) || retry "LAN or Wi-Fi IPv4 route unavailable"
 GW=${NET%% *}
 IFACE=${NET#* }
-[ -z "$(ip -4 route show exact "$PEER/32")" ] || die "peer route already exists"
+case "$(local_link_state)" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
+for GATEWAY in "$PEER" "$ALT_PEER"; do
+  EXISTING=$(ip -4 route show exact "$GATEWAY/32") || die "peer route inspection failed"
+  [ -z "$EXISTING" ] || die "peer route already exists"
+done
 [ -z "$(ip -4 route show exact 0.0.0.0/1)" ] || die "existing split route"
 [ -z "$(ip -4 route show exact 128.0.0.0/1)" ] || die "existing split route"
 # Explicitly check local proxy ports before any route change.
 if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "proxy port occupied"; fi
-# Health scans use the same WARP -> VLESS chain as normal connections,
-# but never create a TUN or change the TV's routing table.
+# Manual health scans use the same WARP -> exit chain as normal connections.
+# No TUN, default-route changes or simultaneous Xray instances.
 if [ "$1" = scan-worker ]; then
   [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
-  TOTAL=$("$BASE/catalog-tool" scan-prepare "$BASE/countries.json" "$SLOT" "$BASE/health-v2.tsv" "$RUN") || die "no servers to scan"
+  TOTAL=$("$BASE/catalog-tool" scan-plan "$PUBLIC" "$SLOT" "$BASE/health-v2.tsv" "$RUN/scan-plan") || die "no servers to scan"
   case "$TOTAL" in ''|*[!0-9]*) die "invalid scan count";; esac
-  [ "$TOTAL" -ge 1 ] && [ "$TOTAL" -le 20 ] || die "invalid scan count"
+  [ "$TOTAL" -ge 1 ] && [ "$TOTAL" -le 20000 ] || die "invalid scan count"
   DONE=0
   say "SCANNING $SLOT $DONE $TOTAL"
-  ./aether --masque --peer "$PEER:500" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" > aether.log 2>&1 &
-  A=$!
-  sleep 15
-  check_stop
+  : > aether.log
   TRACE=https://www.cloudflare.com/cdn-cgi/trace
   GOOGLE=https://connectivitycheck.gstatic.com/generate_204
   MOZILLA=https://detectportal.firefox.com/success.txt
   # Each request uses the explicit SOCKS chain and normal certificate validation.
   # No redirect, no cached page, bounded response size and timeout.
   fetch_probe() {
-    curl -4fsS --noproxy "" --socks5-hostname "127.0.0.1:$1" --max-time 8 --max-filesize 65536 -H 'Cache-Control: no-cache' -w '\n%{http_code} %{time_total}\n' "$2"
+    curl -q -4fsS --noproxy "" --socks5-hostname "127.0.0.1:$1" --proto '=https' --connect-timeout 4 --max-time 8 --max-filesize 65536 -H 'Cache-Control: no-cache' -w '\n%{http_code} %{time_total}\n' "$2"
   }
   read_probe() {
     META=$(printf '%s\n' "$1" | tail -n 1)
@@ -377,10 +650,51 @@ if [ "$1" = scan-worker ]; then
     check_stop
     mozilla_probe 1819
   }
-  entry_probe || die "WARP entry unavailable; no servers marked failed"
+  # With no TUN and an ordinary default route, explicit peer routes are not
+  # required. Use only the same allowlisted gateway/port combinations as VPN.
+  scan_open_entry() {
+    FIRST="$PEER"; SECOND="$ALT_PEER"; PREFERRED=500
+    SAVED_PEER=""; SAVED_PORT=""; EXTRA=""
+    if [ -s "$BASE/entry-last" ]; then
+      read -r SAVED_PEER SAVED_PORT EXTRA < "$BASE/entry-last" || SAVED_PEER=""
+      if [ -z "$EXTRA" ]; then
+        case "$SAVED_PORT" in 500|443|1701)
+          case "$SAVED_PEER" in "$PEER") PREFERRED="$SAVED_PORT";; "$ALT_PEER") FIRST="$ALT_PEER"; SECOND="$PEER"; PREFERRED="$SAVED_PORT";; esac;;
+        esac
+      fi
+    fi
+    for GATEWAY in "$FIRST" "$SECOND"; do
+      PORTS="500 443 1701"
+      if [ "$GATEWAY" = "$FIRST" ]; then case "$PREFERRED" in 443) PORTS="443 500 1701";; 1701) PORTS="1701 500 443";; esac; fi
+      for PORT in $PORTS; do
+        check_stop
+        ./aether --masque --peer "$GATEWAY:$PORT" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" >> aether.log 2>&1 &
+        A=$!
+        ATTEMPT=0
+        while [ "$ATTEMPT" -lt 3 ]; do
+          check_stop
+          kill -0 "$A" 2>/dev/null || break
+          if entry_probe; then journal "SCAN_ENTRY_OK peer=$GATEWAY port=$PORT"; return 0; fi
+          ATTEMPT=$((ATTEMPT+1))
+          [ "$ATTEMPT" -ge 3 ] || sleep 2
+        done
+        kill "$A" 2>/dev/null || true
+        wait "$A" 2>/dev/null || true
+        A=""
+      done
+    done
+    return 1
+  }
+  scan_open_entry || die "WARP entry unavailable; no servers marked failed"
   add_hit() {
     HITS=$((HITS+1))
     TIMES="$TIMES $LATENCY"
+  }
+  # Explicit single-stream 5 MB download; a failed test is not a relay failure.
+  measure_scan_speed() {
+    DATA=$(curl -q -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --connect-timeout 4 --max-time 15 --max-filesize 5000000 -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_total}\n' 'https://speed.cloudflare.com/__down?bytes=5000000') || return 1
+    RATE=$(printf '%s\n' "$DATA" | awk 'NF==3 && $1==200 && $2==5000000 && $3>0 {r=int($2*8/$3/100000+0.5);if(r>0&&r<=100000)print r}')
+    [ -n "$RATE" ]
   }
   # Two independent Xray starts, not just repeated requests on one session.
   probe_round() {
@@ -404,6 +718,12 @@ if [ "$1" = scan-worker ]; then
       check_stop
       TRIES=$((TRIES+1))
       if mozilla_probe 18792; then add_hit; ROUND_WEB=1; fi
+      if [ "$MEASURE_ROUND" = 1 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
+        check_stop
+        RATE=0
+        if ! measure_scan_speed; then RATE=0; fi
+        check_stop
+      fi
       if ! kill -0 "$X" 2>/dev/null; then LOCAL_ERROR=1; fi
     else
       LOCAL_ERROR=1
@@ -426,24 +746,42 @@ if [ "$1" = scan-worker ]; then
       MS=$(printf '%s\n' $TIMES | sort -n | awk '{a[NR]=$1} END{if(NR%2)print a[(NR+1)/2];else print int((a[NR/2]+a[NR/2+1])/2+0.5)}')
     fi
   }
-  for C in "$RUN"/candidate-*.json; do
+  # Freeze the candidate order for this user-requested run. Generate at
+  # most 20 configurations at a time; each server is tested once.
+  while [ "$DONE" -lt "$TOTAL" ]; do
     check_stop
-    [ -s "$C" ] || continue
+    rm -f "$RUN"/candidate-*.json "$RUN"/candidate-*.meta
+    PAGE=$("$BASE/catalog-tool" scan-page "$PUBLIC" "$SLOT" "$BASE/health-v2.tsv" "$RUN" "$DONE") || die "cannot prepare scan page"
+    case "$PAGE" in ''|*[!0-9]*) die "invalid scan page";; esac
+    [ "$PAGE" -ge 1 ] && [ "$PAGE" -le 20 ] && [ "$PAGE" -le "$((TOTAL-DONE))" ] || die "invalid scan page"
+    EXPECT=$((DONE+PAGE))
+    for C in "$RUN"/candidate-*.json; do
+    check_stop
+    [ -s "$C" ] || die "missing scan candidate"
     read -r WANT ID < "${C%.json}.meta" || die "invalid candidate"
     [ "$WANT" = "$SLOT" ] || die "invalid candidate country"
     printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
     BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; GEO_MISMATCH=0; TIMES=""
-    if reference_all; then BEFORE=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
-    probe_round || LOCAL_ERROR=1
-    check_stop
-    entry_probe || die "WARP entry lost; scan interrupted"
-    probe_round || LOCAL_ERROR=1
-    check_stop
-    # Never label a relay dead when the shared reference path is unavailable.
-    [ "$(network_path)" = "$NET" ] || die "local network changed; scan interrupted"
-    if [ "$HITS" -eq 0 ] && [ "$BEFORE" = 1 ]; then
-      if reference_all; then AFTER=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
+    RATE=0; MEASURE_ROUND=0
+    if [ "$SCAN_MODE" = full ]; then
+      if reference_all; then BEFORE=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
+      probe_round || LOCAL_ERROR=1
+      check_stop
+      entry_probe || die "WARP entry lost; scan interrupted"
+      MEASURE_ROUND=1
+      probe_round || LOCAL_ERROR=1
+      check_stop
+      if [ "$HITS" -eq 0 ] && [ "$BEFORE" = 1 ]; then
+        if reference_all; then AFTER=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
+      fi
+    else
+      entry_probe || die "WARP entry lost; scan interrupted"
+      [ "$SCAN_MODE" != speed ] || MEASURE_ROUND=1
+      probe_round || LOCAL_ERROR=1
+      check_stop
+      entry_probe || die "WARP entry lost; scan interrupted"
     fi
+    [ "$(network_path)" = "$NET" ] || die "local network changed; scan interrupted"
     classify_scan
     REASON=ENDPOINT
     if [ "$RESULT" = OK ]; then REASON=OK
@@ -454,25 +792,33 @@ if [ "$1" = scan-worker ]; then
     check_stop
     AT=$(date +%s)
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
-    printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
+    cap_logs
+    if [ "$SCAN_MODE" = full ]; then
+      printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
+    else
+      QUICK=0
+      if [ "$GOOD_ROUNDS" -eq 1 ] && [ "$LOCAL_ERROR" -eq 0 ]; then QUICK=1; fi
+      printf '%s %s %s %s %s %s\n' "$ID" "$AT" "$QUICK" "$MS" "$HITS" "$TRIES" >> "$BASE/scan-quick.tsv" || die "cannot save quick result"
+    fi
+    if [ "$SCAN_MODE" != quick ]; then
+      printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"
+    fi
+    cap_scan_logs
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"
+    done
+    [ "$DONE" -eq "$EXPECT" ] || die "scan page incomplete"
   done
   exit 0
 fi
-# WARP-only remains a separate explicit choice.
+# WARP-only or exactly one explicitly selected exit, including private profiles.
 if [ "$SLOT" = 00 ]; then
-cat > "$RUN/candidate-0.json" <<'JSON'
-{"inbounds":[{"listen":"127.0.0.1","port":18792,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"tag":"warp","protocol":"socks","settings":{"address":"127.0.0.1","port":1819}}]}
-JSON
+  "$BASE/catalog-tool" warp-prepare "$RUN" || die "WARP config generation failed"
 else
-  [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
-  if [ -f "$RUN/pin" ]; then
-    read -r PIN < "$RUN/pin" || die "manual server selection unreadable"
-    "$BASE/catalog-tool" prepare "$BASE/countries.json" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" "$PIN" || die "selected server missing or ambiguous; choose another or automatic"
-  else
-    "$BASE/catalog-tool" prepare "$BASE/countries.json" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" || die "no compatible servers for country"
-  fi
+  [ "$SLOT" != AA ] && [ -f "$RUN/pin" ] || die "choose a server manually"
+  read -r PIN < "$RUN/pin" || die "manual server selection unreadable"
+  LIST="$PUBLIC"; [ "$SLOT" != ZZ ] || LIST="$BASE/personal.json"
+  "$BASE/catalog-tool" prepare "$LIST" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" "$PIN" || die "selected server missing or ambiguous; choose another"
 fi
 cat > "$BASE/hev.yml" <<'YAML'
 tunnel:
@@ -485,51 +831,78 @@ socks5:
   udp: 'udp'
 YAML
 check_stop
-ip route add "$PEER/32" via "$GW" dev "$IFACE" || die "peer route failed"
-P=1
-./aether --masque --peer "$PEER:500" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" > aether.log 2>&1 &
-A=$!
-sleep 15
-check_stop
-kill -0 "$A" || retry "Aether stopped"
+ : > aether.log
 TRACE=https://www.cloudflare.com/cdn-cgi/trace
-ENTRY_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 15 "$TRACE") || retry "entry WARP unreachable"
-printf '%s\n' "$ENTRY_DATA" | grep -q '^warp=on$' || retry "entry WARP proof failed"
-ENTRY=$(printf '%s\n' "$ENTRY_DATA" | grep '^ip=' | head -n 1 | cut -d= -f2)
-[ -n "$ENTRY" ] || retry "entry IP missing"
-FOUND="" WANT="" ID=""
-for C in "$RUN"/candidate-*.json; do
-  check_stop
-  [ -s "$C" ] || continue
-  say "SELECTING $SLOT"
-  if [ "$SLOT" != 00 ]; then
-    read -r WANT ID < "${C%.json}.meta" || continue
-    valid_slot "$WANT" || continue
-  fi
-  ./xray run -test -c "$C" > xray.log 2>&1 || { avoid_candidate; continue; }
-  ./xray run -c "$C" >> xray.log 2>&1 &
-  X=$!
-  sleep 2
-  if kill -0 "$X" 2>/dev/null; then
-    EXIT_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 "$TRACE") || EXIT_DATA=""
-    EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
-    EXIT_LOC=$(printf '%s\n' "$EXIT_DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
-    if [ -n "$EXIT_IP" ]; then
-      if [ "$SLOT" = 00 ]; then
-        if printf '%s\n' "$EXIT_DATA" | grep -q '^warp=on$'; then FOUND=1; break; fi
-      elif [ "$EXIT_IP" != "$ENTRY" ] && [ "$EXIT_LOC" = "$WANT" ]; then
-        FOUND=1; break
+ENTRY_DATA=""
+ENTRY=""
+open_entry || { touch "$RUN/entry-avoid"; retry "WARP entry unverified on all tested gateways and ports"; }
+# Reuse the bounded candidate set without recreating WARP.
+select_exit() {
+  SKIP="$1"; LIMIT="$2"; COUNT=0; FAILED_IDS=""
+  FOUND="" WANT="" ID=""
+  # Prefer recently verified standby candidates only during selective recovery.
+  for PASS in verified other; do
+  [ "$LIMIT" != 6 ] || [ "$PASS" = other ] || continue
+  for C in "$RUN"/candidate-*.json; do
+    check_stop
+    [ -s "$C" ] || continue
+    if [ "$LIMIT" = 6 ]; then say "SELECTING $SLOT"; fi
+    if [ "$SLOT" != 00 ]; then
+      read -r WANT ID < "${C%.json}.meta" || continue
+      valid_slot "$WANT" || continue
+      printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || continue
+      [ "$SLOT" = AA ] || [ "$SLOT" = ZZ ] || [ "$WANT" = "$SLOT" ] || continue
+      if [ "$LIMIT" != 6 ]; then
+        if standby_fresh "$ID"; then [ "$PASS" = verified ] || continue; else [ "$PASS" = other ] || continue; fi
+      fi
+      if [ -n "$SKIP" ]; then
+        [ "$ID" != "$SKIP" ] || continue
+        if [ -f "$RUN/avoid" ] && grep -Fxq "$ID" "$RUN/avoid"; then continue; fi
       fi
     fi
+    [ "$SLOT" != 00 ] || [ "$PASS" = other ] || continue
+    COUNT=$((COUNT+1))
+    [ "$COUNT" -le "$LIMIT" ] || return 1
+    ./xray run -test -c "$C" > xray.log 2>&1 || { journal "EXIT_CONFIG_REJECTED"; continue; }
+    ./xray run -c "$C" >> xray.log 2>&1 &
+    X=$!
+    sleep 2
+    check_stop
+    if kill -0 "$X" 2>/dev/null; then
+      EXIT_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 "$TRACE") || EXIT_DATA=""
+      EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      EXIT_LOC=$(printf '%s\n' "$EXIT_DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
+      if [ -n "$EXIT_IP" ]; then
+        if [ "$SLOT" = 00 ]; then
+          if printf '%s\n' "$EXIT_DATA" | grep -q '^warp=on$'; then FOUND=1; return 0; fi
+        elif [ "$EXIT_IP" != "$ENTRY" ] && [ "$EXIT_LOC" = "$WANT" ]; then
+          # Only deprioritize unsuccessful candidates when another exit proves the shared path.
+          if [ "$SUPERVISED" = 1 ]; then for FID in $FAILED_IDS; do printf '%s\n' "$FID" >> "$RUN/avoid"; done; fi
+          FOUND=1; return 0
+        fi
+      fi
+    fi
+    kill "$X" 2>/dev/null || true
+    wait "$X" 2>/dev/null || true
+    X=""
+    if printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$'; then FAILED_IDS="$FAILED_IDS $ID"; fi
+  done
+  done
+  journal "EXIT_BATCH_UNVERIFIED count=$COUNT"
+  return 1
+}
+select_exit "" 6 || {
+  WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || WITNESS=""
+  if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then
+    touch "$RUN/entry-avoid"
+    journal "EXIT_BATCH_SHARED_ENTRY_UNVERIFIED"
+    retry "WARP entry lost during exit selection"
   fi
-  kill "$X" 2>/dev/null || true
-  wait "$X" 2>/dev/null || true
-  X=""
-  avoid_candidate
-done
-[ -n "$FOUND" ] || { if [ -f "$RUN/pin" ]; then retry "selected server unavailable"; else retry "no tested exit succeeded"; fi; }
+  if [ -f "$RUN/pin" ]; then retry "selected server unavailable"; else retry "WARP exit unavailable"; fi
+}
 check_stop
-./hev hev.yml > hev.log 2>&1 &
+: > hev.log
+./hev hev.yml >> hev.log 2>&1 &
 H=$!
 sleep 3
 check_stop
@@ -540,7 +913,7 @@ R1=1
 ip route add 128.0.0.0/1 dev "$TUN" || die "second route failed"
 R2=1
 [ "$(network_path)" = "$NET" ] || retry "local network changed"
-ip route get 1.1.1.1 | grep -Eq " dev $TUN( |$)" || die "route proof failed"
+ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
 # HTTPS proof checks IPv4 routing and reports only validated public metadata.
 prove() {
   DATA=$(curl -4fsS --noproxy '*' --max-time 10 "$TRACE") || return 1
@@ -570,13 +943,145 @@ prove() {
   return 0
 }
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
+record_exit() {
+  if [ "$SLOT" != 00 ]; then
+    printf '%s\n' "$ID" > "$BASE/preferred-$SLOT"
+    RFILE="$BASE/recent-$SLOT"
+    { printf '%s\n' "$ID"; if [ -f "$RFILE" ]; then cat "$RFILE"; fi; } | awk 'length($0)==64&&!seen[$0]++{print;if(++n==8)exit}' > "$RUN/recent.tmp" && mv "$RUN/recent.tmp" "$RFILE" || true
+  fi
+}
+# Child belongs to the existing session lock; no separate catalog writer.
+# Explicit loopback SOCKS, no direct fallback. Aether must remain verified.
+# User-requested, one-shot HTTPS import through WARP only. No redirects,
+# no fallback outside VPN, no URL or credentials in the event journal.
+subscription_refresh() (
+  LP=""; RESULT=FAILED
+  sub_finish() {
+    trap - EXIT INT TERM HUP
+    if [ -n "$LP" ]; then kill "$LP" 2>/dev/null || true; wait "$LP" 2>/dev/null || true; fi
+    rm -f "$RUN/sub-request" "$RUN/sub-body" "$RUN/sub-new" "$RUN/sub-http"
+    printf '%s\n' "$RESULT" > "$RUN/sub-state"
+  }
+  trap sub_finish EXIT
+  trap 'RESULT=CANCELLED; exit 1' INT TERM HUP
+  optional_memory_ok 196608 || exit 1
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) exit 1;; esac
+  [ "$FREE" -ge 34816 ] || exit 1
+  read -r URL < "$RUN/sub-request" || exit 1
+  rm -f "$RUN/sub-request"
+  [ ! -f "$RUN/stop" ] || { RESULT=CANCELLED; exit 1; }
+  curl -q -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --proto '=https' --globoff --connect-timeout 8 --max-time 25 --max-filesize 524288 --url "$URL" -o "$RUN/sub-body" -w '%{http_code}' > "$RUN/sub-http" 2>/dev/null &
+  LP=$!
+  wait "$LP" || { LP=""; exit 1; }
+  LP=""
+  [ ! -f "$RUN/stop" ] || { RESULT=CANCELLED; exit 1; }
+  [ "$(cat "$RUN/sub-http" 2>/dev/null)" = 200 ] || exit 1
+  optional_memory_ok 196608 || exit 1
+  "$BASE/catalog-tool" subscription-import "$RUN/sub-body" "$RUN/sub-new" >/dev/null 2>&1 &
+  LP=$!
+  wait "$LP" || { LP=""; exit 1; }
+  LP=""
+  [ -s "$RUN/sub-new" ] && [ ! -f "$RUN/stop" ] || { RESULT=CANCELLED; exit 1; }
+  kill -0 "$A" 2>/dev/null || exit 1
+  mv "$RUN/sub-new" "$BASE/personal.json" || exit 1
+  RESULT=OK
+  exit 0
+)
+live_refresh() (
+  LP=""; RESULT=FAILED
+  live_finish() {
+    trap - EXIT INT TERM HUP
+    if [ -n "$LP" ]; then kill "$LP" 2>/dev/null || true; wait "$LP" 2>/dev/null || true; fi
+    rm -f "$RUN/live-links" "$RUN/live-catalog"
+    printf '%s\n' "$RESULT" > "$RUN/live-state"
+  }
+  trap live_finish EXIT
+  trap 'RESULT=CANCELLED; exit 1' INT TERM HUP
+  optional_memory_ok 196608 || exit 1
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) exit 1;; esac
+  [ "$FREE" -ge 34816 ] || exit 1
+  RAW_K=$(((FREE-33792)/3))
+  [ "$RAW_K" -le 16384 ] || RAW_K=16384
+  curl -4fsSL --noproxy "" --socks5-hostname 127.0.0.1:1819 --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize "$((RAW_K*1024))" 'https://raw.githubusercontent.com/justVisiting992/xray-Config-Collector/main/mixed_iran.txt' -o "$RUN/live-links" &
+  LP=$!
+  wait "$LP" || { LP=""; exit 1; }
+  LP=""
+  [ ! -f "$RUN/stop" ] || { RESULT=CANCELLED; exit 1; }
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) exit 1;; esac
+  [ "$FREE" -gt 33792 ] || exit 1
+  OUT_K=$((FREE-33792))
+  [ "$OUT_K" -le 32768 ] || OUT_K=32768
+  optional_memory_ok 196608 || exit 1
+  "$BASE/catalog-tool" import "$RUN/live-links" "$RUN/live-catalog" "$((OUT_K*1024))" &
+  LP=$!
+  wait "$LP" || { LP=""; exit 1; }
+  LP=""
+  [ -s "$RUN/live-catalog" ] || exit 1
+  [ ! -f "$RUN/stop" ] || { RESULT=CANCELLED; exit 1; }
+  kill -0 "$A" 2>/dev/null || exit 1
+  mv "$RUN/live-catalog" "$BASE/countries.json" || exit 1
+  RESULT=OK
+  exit 0
+)
+# Preserve WARP and HEV and the owned IPv4 routes; TCP sessions can break.
+switch_exit() {
+  check_stop
+  [ "$SUPERVISED" = 1 ] || return 1
+  kill -0 "$A" 2>/dev/null && kill -0 "$H" 2>/dev/null || return 1
+  ip route get 1.1.1.1 | grep -q "dev $TUN" || return 1
+  ip route get "$PEER" | grep -q "dev $IFACE" || return 1
+  SWITCH_NOW=$(uptime_s)
+  case "$SWITCH_NOW" in ''|*[!0-9]*) return 1;; esac
+  if [ "$((SWITCH_NOW-SWITCH_WINDOW))" -ge 300 ]; then SWITCH_COUNT=0; SWITCH_WINDOW="$SWITCH_NOW"; fi
+  [ "$SWITCH_COUNT" -lt 2 ] || return 1
+  SWITCH_COUNT=$((SWITCH_COUNT+1))
+  say "SWITCHING $SLOT"
+  stop_standby
+  journal "EXIT_SWITCH $SLOT"
+  E=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || return 1
+  printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
+  FRESH_ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+  [ -n "$FRESH_ENTRY" ] || return 1
+  ENTRY="$FRESH_ENTRY"
+  OLD_ID=""
+  if [ "$SLOT" != 00 ] && [ ! -f "$RUN/pin" ]; then OLD_ID="$ID"; avoid_candidate; fi
+  if [ -n "$X" ]; then
+    kill "$X" 2>/dev/null || true
+    wait "$X" 2>/dev/null || true
+    X=""
+  fi
+  check_stop
+  select_exit "$OLD_ID" 3 || return 1
+  check_stop
+  kill -0 "$A" 2>/dev/null && kill -0 "$H" 2>/dev/null || return 1
+  ip route get 1.1.1.1 | grep -q "dev $TUN" || return 1
+  ip route get "$PEER" | grep -q "dev $IFACE" || return 1
+  prove || return 1
+  record_exit
+  SWITCH_NOW=$(uptime_s)
+  case "$SWITCH_NOW" in ''|*[!0-9]*) return 1;; esac
+  printf '%s\n' "$SWITCH_NOW" > "$RUN/healthy-since" || return 1
+  NEXT=$((SWITCH_NOW+30))
+  MISSES=0
+  journal "EXIT_SWITCH_OK $SLOT"
+  return 0
+}
 prove || { avoid_candidate; retry "global exit proof failed"; }
-if [ "$SLOT" != 00 ]; then printf '%s\n' "$ID" > "$BASE/preferred-$SLOT"; fi
+record_exit
+# Remember only a globally proven connection. Never store relay credentials.
+if printf '%s %s\n' "$PEER" "$PORT" > "$RUN/entry-last.tmp"; then mv "$RUN/entry-last.tmp" "$BASE/entry-last" || true; fi
+rm -f "$RUN/entry-avoid"
+journal "CONNECTED $SLOT"
 BEGIN=$(uptime_s)
 case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
 if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
 NEXT=$((BEGIN+30))
 MISSES=0
+SWITCH_COUNT=0; SWITCH_WINDOW="$BEGIN"
+STANDBY_DUE=$((BEGIN+60))
 while :; do
   check_stop
   NOW=$(uptime_s)
@@ -588,12 +1093,23 @@ while :; do
     N=$((LEASE-ELAPSED))
     [ "$N" -gt 0 ] || break
   fi
-  if ! kill -0 "$A" || ! kill -0 "$X" || ! kill -0 "$H"; then avoid_candidate; retry "core exited"; fi
-  # Release only our original routes, then retry with a new snapshot.
+  if [ -f "$RUN/next" ] && [ "$SLOT" != 00 ] && [ ! -f "$RUN/pin" ]; then
+    rm -f "$RUN/next"
+    if switch_exit; then continue; fi
+    avoid_candidate; retry "next requested"
+  fi
   [ "$(network_path)" = "$NET" ] || retry "local network changed"
-  ip route get 1.1.1.1 | grep -Eq " dev $TUN( |$)" || die "route changed"
-  ip route get "$PEER" | grep -Eq " dev $IFACE( |$)" || retry "peer route changed"
+  if ! kill -0 "$A" 2>/dev/null; then touch "$RUN/entry-avoid"; retry "Aether exited"; fi
+  if ! kill -0 "$X" 2>/dev/null; then
+    if switch_exit; then continue; fi
+    avoid_candidate; retry "Xray exited"
+  fi
+  if ! kill -0 "$H" 2>/dev/null; then retry "Hev exited"; fi
+  case "$(local_link_state)" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
+  ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
+  ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || retry "peer route changed"
   if [ "$NOW" -ge "$NEXT" ]; then
+    cap_logs
     if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
     if prove; then
       MISSES=0
@@ -601,11 +1117,54 @@ while :; do
     else
       check_stop
       MISSES=$((MISSES+1))
-      if [ "$MISSES" -ge 3 ]; then avoid_candidate; retry "periodic exit proof failed three times"; fi
+      if [ "$MISSES" -ge 3 ]; then
+        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
+        if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
+        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
+        if [ "$SLOT" = 00 ]; then
+          printf '%s\n' "$WITNESS" | grep -q '^warp=on$' || retry "Xray WARP unverified"
+        else
+          WIP=$(printf '%s\n' "$WITNESS" | grep '^ip=' | head -n1 | cut -d= -f2)
+          WLOC=$(printf '%s\n' "$WITNESS" | grep '^loc=' | head -n1 | cut -d= -f2)
+          if [ -z "$WIP" ] || [ "$WIP" = "$ENTRY" ] || [ "$WLOC" != "$WANT" ]; then
+            if switch_exit; then continue; fi
+            avoid_candidate; retry "exit unverified"
+          fi
+        fi
+        retry "global TUN proof unverified"
+      fi
       say "DEGRADED $MISSES 3"
       NEXT=$(($(uptime_s)+5))
     fi
     check_stop
+  fi
+  if [ -n "$B" ] && ! kill -0 "$B" 2>/dev/null; then wait "$B" 2>/dev/null || true; B=""; fi
+  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ "$SLOT" != 00 ] && [ ! -f "$RUN/pin" ] && [ "$NOW" -ge "$STANDBY_DUE" ] && [ -z "$B" ] && [ -z "$L" ] && [ ! -f "$RUN/live-request" ] && [ ! -f "$RUN/sub-request" ]; then
+    STANDBY_DUE=$((NOW+240))
+    if optional_memory_ok 163840; then
+      standby_probe &
+      B=$!
+    else
+      journal "STANDBY_SKIPPED memory"
+    fi
+  fi
+  if [ -n "$L" ] && ! kill -0 "$L" 2>/dev/null; then wait "$L" 2>/dev/null || true; L=""; fi
+  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ -z "$L" ] && [ -z "$B" ] && [ -f "$RUN/sub-request" ]; then
+    printf '%s\n' RUNNING > "$RUN/sub-state"
+    subscription_refresh &
+    L=$!
+  fi
+  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ -z "$L" ] && [ -z "$B" ] && [ -f "$RUN/live-request" ]; then
+    if optional_memory_ok 196608; then
+      printf '%s\n' RUNNING > "$RUN/live-state"
+      rm -f "$RUN/live-request"
+      live_refresh &
+      L=$!
+    else
+      printf '%s\n' FAILED > "$RUN/live-state"
+      rm -f "$RUN/live-request"
+      journal "LIVE_REFRESH_SKIPPED memory"
+    fi
   fi
   if [ "$MISSES" -eq 0 ]; then
     SHORT="-"; if [ -n "$ID" ]; then SHORT=$(printf '%.10s' "$ID"); fi

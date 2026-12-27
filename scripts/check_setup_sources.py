@@ -26,15 +26,27 @@ with tempfile.TemporaryDirectory() as d:
                 member=z.getinfo("xray")
                 size=member.file_size
                 with z.open(member) as f: data=f.read(64)
+                arch_name='armv7' if 'arm32' in url else 'arm64'
+                pathlib.Path('dist').mkdir(exist_ok=True)
+                pathlib.Path('dist/xray-'+arch_name).write_bytes(z.read(member))
+                for notice in ('LICENSE','LICENSE.txt'):
+                    if notice in z.namelist(): pathlib.Path('dist/XRAY-LICENSE.txt').write_bytes(z.read(notice)); break
         elif name=="aether.tar.gz":
             with tarfile.open(path,"r:gz") as t:
                 member=t.getmember("aether")
                 assert member.isfile()
                 size=member.size
-                data=t.extractfile(member).read(64)
+                payload=t.extractfile(member).read()
+                data=payload[:64]
+                arch_name="armv7" if "armv7" in url else "arm64"
+                pathlib.Path("dist").mkdir(exist_ok=True)
+                pathlib.Path("dist/aether-"+arch_name).write_bytes(payload)
         else:
             size=path.stat().st_size
             with path.open("rb") as f: data=f.read(64)
+            arch_name="armv7" if "arm32" in url else "arm64"
+            pathlib.Path("dist").mkdir(exist_ok=True)
+            pathlib.Path("dist/hev-"+arch_name).write_bytes(path.read_bytes())
         arm32=any(s in url for s in ("arm32","armv7"))
         expected_class, expected_machine=(1,40) if arm32 else (2,183)
         assert data[:4]==b"\x7fELF" and data[4:6]==bytes([expected_class,1]) and int.from_bytes(data[18:20],"little")==expected_machine, "Wrong ELF architecture: "+url

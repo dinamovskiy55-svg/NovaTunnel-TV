@@ -6,8 +6,8 @@ import subprocess
 import unittest
 
 SOURCE = pathlib.Path("controller.sh").read_text()
-FUNCTIONS = SOURCE.split("  fetch_probe() {", 1)[1].split("  entry_probe || die \"WARP entry unavailable", 1)[0]
-CLASSIFY = SOURCE.split("  classify_scan() {",1)[1].split('  for C in "$RUN"/candidate-*.json;',1)[0]
+FUNCTIONS = SOURCE.split("  fetch_probe() {", 1)[1].split("  # With no TUN", 1)[0]
+CLASSIFY = SOURCE.split("  classify_scan() {",1)[1].split('  # Freeze the candidate order',1)[0]
 
 class ScanTest(unittest.TestCase):
     def shell(self, body):
@@ -55,6 +55,23 @@ if mozilla_probe 18792; then exit 9; fi
 trace_fields 'ip=203.0.113.1
 loc=UA'
 [ "$PROBE_IP" = 203.0.113.1 ] && [ "$PROBE_LOC" = UA ]
+echo OK
+"""
+        self.assertEqual(self.shell(body),"OK")
+
+    def test_scan_download_measurement(self):
+        func=SOURCE.split("  measure_scan_speed() {",1)[1].split("  # Two independent Xray starts",1)[0]
+        body="measure_scan_speed() {"+func+"""
+curl(){ printf '%s\\n' "$PAYLOAD"; }
+PAYLOAD='200 5000000 0.500'
+measure_scan_speed
+[ "$RATE" = 800 ]
+PAYLOAD='200 4999999 0.500'
+if measure_scan_speed; then exit 7; fi
+PAYLOAD='302 5000000 0.500'
+if measure_scan_speed; then exit 8; fi
+PAYLOAD='200 5000000 0'
+if measure_scan_speed; then exit 9; fi
 echo OK
 """
         self.assertEqual(self.shell(body),"OK")

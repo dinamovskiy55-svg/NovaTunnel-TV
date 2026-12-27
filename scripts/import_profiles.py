@@ -55,7 +55,7 @@ def parse(link):
         if q.get('host'): stream['wsSettings']['host']=q['host']
     name=unquote(u.fragment) or address
     name=''.join(ch for ch in name if ch.isprintable() and ch!='|').strip()[:90] or address
-    outbound={'tag':'exit','protocol':'vless','settings':{'vnext':[{'address':address,'port':u.port,'users':[{'id':uid,'encryption':'none','flow':flow}]}]},'streamSettings':stream,'mux':{'enabled':False}}
+    outbound={'tag':'exit','protocol':'vless','settings':{'address':address,'port':u.port,'id':uid,'encryption':'none','flow':flow},'streamSettings':stream,'mux':{'enabled':False}}
     return name,outbound
 
 def main():

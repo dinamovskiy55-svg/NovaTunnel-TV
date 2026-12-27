@@ -1,6 +1,6 @@
 // NovaTunnel TV country catalog. Standard library only, no network or shell execution.
 package main
-import("encoding/json";"net/url";"net";"os";"fmt";"strings";"regexp";"sort";"math/rand";"time";"crypto/sha256";"path/filepath";"bufio";"strconv")
+import("encoding/json";"encoding/hex";"encoding/base64";"net/url";"net";"os";"fmt";"strings";"regexp";"sort";"crypto/sha256";"path/filepath";"bufio";"strconv";"io")
 type M=map[string]any
 type Profile struct { Country string; ID string; Out M }
 var uuid=regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -10,34 +10,160 @@ var pk=regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
 var sid=regexp.MustCompile("^([0-9a-fA-F]{2}){0,8}$")
 func allowed(s string, values ...string)bool{for _,v:=range values{if s==v{return true}};return false}
 func country(s string) string {r:=[]rune(strings.TrimSpace(s));if len(r)<2||r[0]<0x1f1e6||r[0]>0x1f1ff||r[1]<0x1f1e6||r[1]>0x1f1ff{return ""};return string([]rune{'A'+r[0]-0x1f1e6,'A'+r[1]-0x1f1e6})}
+// Restricted additional formats: authenticated encryption, no external plugins,
+ // no caller-supplied routing, and the same WARP chain as the existing protocols.
+func decodeLink(s string)([]byte,bool){
+ if len(s)==0||len(s)>16384{return nil,false}
+ for _,enc:=range []*base64.Encoding{base64.RawURLEncoding,base64.URLEncoding,base64.RawStdEncoding,base64.StdEncoding}{
+  if b,e:=enc.DecodeString(s);e==nil{return b,len(b)>0&&len(b)<=12288}
+ }
+ return nil,false
+}
+func publicEndpoint(a string,port int)bool{
+ if port<1||port>65535||!host.MatchString(a){return false}
+ if ip:=net.ParseIP(a);ip!=nil{return ip.IsGlobalUnicast()&&!ip.IsPrivate()&&!ip.IsLoopback()&&!ip.IsLinkLocalUnicast()&&!ip.IsUnspecified()}
+ lower:=strings.ToLower(a)
+ return strings.Contains(a,".")&&!strings.HasSuffix(a,".")&&!strings.HasSuffix(lower,".local")&&!strings.HasSuffix(lower,".localhost")&&!strings.HasSuffix(lower,".internal")&&!strings.HasSuffix(lower,".lan")
+}
+func extraProfile(c,proto string,settings,stream M)(Profile,bool){
+ if !cc.MatchString(c)||allowed(c,"AA","ZZ"){return Profile{},false}
+ out:=M{"tag":"exit","protocol":proto,"settings":settings,"streamSettings":stream}
+ b,e:=json.Marshal(out);if e!=nil{return Profile{},false}
+ return Profile{Country:c,ID:fmt.Sprintf("%x",sha256.Sum256(b)),Out:out},true
+}
+func parseSS(line string)(Profile,bool){
+ bad:=Profile{};u,e:=url.Parse(line);if e!=nil||u.User==nil||u.RawQuery!=""||!allowed(u.Path,"","/"){return bad,false}
+ a:=u.Hostname();port,e:=strconv.Atoi(u.Port());if e!=nil||!publicEndpoint(a,port){return bad,false}
+ method,password:=u.User.Username(),""
+ if pw,ok:=u.User.Password();ok{password=pw}else{
+  b,ok:=decodeLink(method);if !ok{return bad,false}
+  method,password,ok=strings.Cut(string(b),":");if !ok{return bad,false}
+ }
+ if !allowed(method,"aes-128-gcm","aes-256-gcm","chacha20-ietf-poly1305")||len(password)==0||len(password)>256||strings.ContainsAny(password,"\x00\r\n"){return bad,false}
+ return extraProfile(country(u.Fragment),"shadowsocks",M{"address":a,"port":port,"method":method,"password":password},M{"network":"tcp","security":"none","sockopt":M{"dialerProxy":"warp"}})
+}
+func parseVMess(line string)(Profile,bool){
+ bad:=Profile{}
+ b,ok:=decodeLink(strings.TrimPrefix(line,"vmess://"));if !ok{return bad,false}
+ var v map[string]any
+ dec:=json.NewDecoder(strings.NewReader(string(b)));dec.UseNumber()
+ if dec.Decode(&v)!=nil||v==nil{return bad,false}
+ var trailing any;if dec.Decode(&trailing)!=io.EOF{return bad,false}
+ for k,x:=range v{
+  if !allowed(k,"v","ps","add","port","id","aid","scy","net","type","host","path","tls","sni","alpn","fp"){return bad,false}
+  switch x.(type){case string,json.Number: default:return bad,false}
+ }
+ get:=func(k string)string{if x,ok:=v[k];ok{return fmt.Sprint(x)};return ""}
+ a:=get("add");port,e:=strconv.Atoi(get("port"));id:=get("id")
+ if e!=nil||!publicEndpoint(a,port)||!uuid.MatchString(id)||!allowed(get("v"),"","2")||!allowed(get("aid"),"","0")||get("tls")!="tls"||!allowed(get("type"),"","none"){return bad,false}
+ sec:=get("scy");if sec==""{sec="auto"};if !allowed(sec,"auto","aes-128-gcm","chacha20-poly1305"){return bad,false}
+ n:=get("net");if n==""{n="tcp"};if !allowed(n,"tcp","ws"){return bad,false}
+ sni:=get("sni");if sni==""{sni=a};if !host.MatchString(sni){return bad,false}
+ fp:=get("fp");if fp==""{fp="chrome"};if !allowed(fp,"chrome","firefox","safari","ios","android","edge"){return bad,false}
+ tls:=M{"serverName":sni,"fingerprint":fp,"allowInsecure":false}
+ if alpn:=get("alpn");alpn!=""{
+  values:=strings.Split(alpn,",");for _,x:=range values{if !allowed(x,"h2","http/1.1"){return bad,false}};tls["alpn"]=values
+ }
+ stream:=M{"network":n,"security":"tls","tlsSettings":tls,"sockopt":M{"dialerProxy":"warp"}}
+ if n=="ws"{
+  path,h:=get("path"),get("host");if path==""{path="/"}
+  if len(path)>2048||!strings.HasPrefix(path,"/")||strings.ContainsAny(path,"\x00\r\n")||(h!=""&&!host.MatchString(h)){return bad,false}
+  ws:=M{"path":path};if h!=""{ws["host"]=h};stream["wsSettings"]=ws
+ }else if get("path")!=""||get("host")!=""{return bad,false}
+ return extraProfile(country(get("ps")),"vmess",M{"address":a,"port":port,"id":strings.ToLower(id),"security":sec},stream)
+}
 func parse(line string)(Profile,bool){
- p:=Profile{};u,e:=url.Parse(strings.TrimSpace(line));if e!=nil||u.Scheme!="vless"||u.User==nil||!uuid.MatchString(u.User.Username())||!allowed(u.Path,"","/"){return p,false}
+ line=strings.TrimSpace(line)
+ if strings.HasPrefix(line,"ss://"){return parseSS(line)}
+ if strings.HasPrefix(line,"vmess://"){return parseVMess(line)}
+ p:=Profile{};u,e:=url.Parse(strings.TrimSpace(line));if e!=nil||!allowed(u.Scheme,"vless","trojan")||u.User==nil||!allowed(u.Path,"","/"){return p,false}
  if _,ok:=u.User.Password();ok{return p,false}
+ if u.Scheme=="vless"&&!uuid.MatchString(u.User.Username()){return p,false};if u.Scheme=="trojan"&&(len(u.User.Username())<1||len(u.User.Username())>256||strings.ContainsAny(u.User.Username(),"\x00\r\n")){return p,false}
  a:=u.Hostname();port,e:=strconv.Atoi(u.Port());if e!=nil||port<1||port>65535||!host.MatchString(a){return p,false}
  if ip:=net.ParseIP(a);ip!=nil{if !ip.IsGlobalUnicast()||ip.IsPrivate()||ip.IsLoopback()||ip.IsLinkLocalUnicast()||ip.IsUnspecified(){return p,false}}else{if !strings.Contains(a,".")||strings.HasSuffix(a,".")||strings.HasSuffix(strings.ToLower(a),".local")||strings.HasSuffix(strings.ToLower(a),".localhost")||strings.HasSuffix(strings.ToLower(a),".internal")||strings.HasSuffix(strings.ToLower(a),".lan"){return p,false}}
  p.Country=country(u.Fragment);if p.Country==""{return p,false}
  q,e:=url.ParseQuery(u.RawQuery);if e!=nil{return p,false}
- for k,v:=range q{if len(v)!=1||!allowed(k,"type","security","encryption","flow","sni","fp","pbk","sid","spx","alpn","path","host","headerType"){return p,false}}
+ for k,v:=range q{if len(v)!=1||!allowed(k,"type","security","encryption","flow","sni","fp","pbk","sid","spx","alpn","path","host","headerType","serviceName","mode"){return p,false}}
  get:=func(k,d string)string{if q.Has(k){return q.Get(k)};return d}
  n,sec,flow:=get("type","tcp"),q.Get("security"),q.Get("flow")
- if !allowed(n,"tcp","raw","ws")||!allowed(sec,"tls","reality")||!allowed(flow,"","xtls-rprx-vision")||get("encryption","none")!="none"||get("headerType","none")!="none"||n=="ws"&&(sec=="reality"||flow!=""){return p,false}
- if n!="ws"&&(q.Has("path")||q.Has("host")){return p,false}
+ if !allowed(n,"tcp","raw","ws","httpupgrade","grpc","xhttp")||!allowed(sec,"tls","reality")||!allowed(flow,"","xtls-rprx-vision")||get("encryption","none")!="none"||get("headerType","none")!="none"{return p,false}
+ if flow!=""&&!allowed(n,"tcp","raw"){return p,false}
+ if allowed(n,"ws","httpupgrade")&&sec=="reality"{return p,false}
+ if u.Scheme=="trojan"&&(sec!="tls"||flow!=""||q.Has("encryption")){return p,false}
+ if !allowed(n,"ws","httpupgrade","xhttp")&&(q.Has("path")||q.Has("host")){return p,false}
+ if n!="grpc"&&q.Has("serviceName")||n!="xhttp"&&q.Has("mode"){return p,false}
+ if len(q.Get("path"))>2048||strings.ContainsAny(q.Get("path"),"\x00\r\n"){return p,false}
  sni,fp:=get("sni",a),get("fp","chrome");if !host.MatchString(sni)||!allowed(fp,"chrome","firefox","safari","ios","android","edge","random","randomized"){return p,false}
  if n=="raw"{n="tcp"}
  stream:=M{"network":n,"security":sec,"sockopt":M{"dialerProxy":"warp"}}
  if sec=="reality"{if !pk.MatchString(q.Get("pbk"))||!sid.MatchString(q.Get("sid"))||q.Has("alpn"){return p,false};stream["realitySettings"]=M{"serverName":sni,"fingerprint":fp,"publicKey":q.Get("pbk"),"shortId":q.Get("sid"),"spiderX":q.Get("spx")}}else{
  if q.Has("pbk")||q.Has("sid")||q.Has("spx"){return p,false}
  tls:=M{"serverName":sni,"fingerprint":fp,"allowInsecure":false};if q.Has("alpn"){tls["alpn"]=strings.Split(q.Get("alpn"),",")};stream["tlsSettings"]=tls}
- if n=="ws"{ws:=M{"path":get("path","/")};if q.Get("host")!=""{if !host.MatchString(q.Get("host")){return p,false};ws["host"]=q.Get("host")};stream["wsSettings"]=ws}
+ if allowed(n,"ws","httpupgrade","xhttp"){ws:=M{"path":get("path","/")};if q.Get("host")!=""{if !host.MatchString(q.Get("host")){return p,false};ws["host"]=q.Get("host")};if n=="xhttp"{mode:=get("mode","auto");if !allowed(mode,"auto","packet-up","stream-up","stream-one"){return p,false};ws["mode"]=mode};stream[n+"Settings"]=ws}
+ if n=="grpc"{name:=get("serviceName","");if len(name)>256||strings.ContainsAny(name,"\x00\r\n"){return p,false};stream["grpcSettings"]=M{"serviceName":name}}
  p.Out=M{"tag":"exit","protocol":"vless","settings":M{"vnext":[]M{{"address":a,"port":port,"users":[]M{{"id":strings.ToLower(u.User.Username()),"encryption":"none","flow":flow}}}}},"streamSettings":stream,"mux":M{"enabled":false}}
+ if u.Scheme=="trojan"{p.Out["protocol"]="trojan";p.Out["settings"]=M{"address":a,"port":port,"password":u.User.Username()}}
  b,_:=json.Marshal(p.Out);p.ID=fmt.Sprintf("%x",sha256.Sum256(b));return p,true
 }
+// Strict local import: only previously supported encrypted link types, no arbitrary JSON.
+func personalProfiles(token string)([]Profile,bool){
+ if len(token)==0||len(token)>16384{return nil,false}
+ raw,e:=hex.DecodeString(token);if e!=nil{return nil,false}
+ lines:=strings.Split(string(raw),"\n");if len(lines)>33{return nil,false}
+ p:=[]Profile{};seen:=map[string]bool{}
+ for _,line:=range lines{
+  if strings.TrimSpace(line)==""{continue}
+  x,ok:=parse(line);if !ok||allowed(x.Country,"AA","ZZ"){return nil,false}
+  if !seen[x.ID]{p=append(p,x);seen[x.ID]=true}
+ }
+ return p,len(p)>0&&len(p)<=32
+}
+// HTTPS subscription URL is a user secret. Reject local addresses, userinfo,
+ // fragments, alternate ports, control characters and curl glob syntax.
+func subscriptionURL(token string)(string,bool){
+ if len(token)==0||len(token)>4096{return "",false}
+ b,e:=hex.DecodeString(token);if e!=nil{return "",false}
+ s:=string(b)
+ if strings.ContainsAny(s,"\x00\r\n\t \"\\{}[]"){return "",false}
+ u,e:=url.Parse(s);if e!=nil||u.Scheme!="https"||u.User!=nil||u.Fragment!=""||u.Opaque!=""||!allowed(u.Port(),"","443"){return "",false}
+ if !publicEndpoint(u.Hostname(),443)||net.ParseIP(u.Hostname())!=nil{return "",false}
+ return u.String(),true
+}
+func subscriptionProfiles(raw []byte)([]Profile,bool){
+ if len(raw)==0||len(raw)>512*1024{return nil,false}
+ s:=strings.TrimSpace(string(raw))
+ if !strings.Contains(s,"://"){
+  compact:=strings.Join(strings.Fields(s),"")
+  var decoded []byte
+  for _,enc:=range []*base64.Encoding{base64.StdEncoding,base64.RawStdEncoding,base64.URLEncoding,base64.RawURLEncoding}{
+   if b,e:=enc.DecodeString(compact);e==nil{decoded=b;break}
+  }
+  if len(decoded)==0||len(decoded)>512*1024{return nil,false};s=string(decoded)
+ }
+ p:=[]Profile{};seen:=map[string]bool{}
+ for _,line:=range strings.Split(s,"\n"){
+  if x,ok:=parse(line);ok&&!allowed(x.Country,"AA","ZZ")&&!seen[x.ID]{
+   p=append(p,x);seen[x.ID]=true
+   if len(p)>=32{break}
+  }
+ }
+ return p,len(p)>0
+}
 func fail(){fmt.Fprintln(os.Stderr,"catalog operation failed");os.Exit(1)}
-func read(path string)[]Profile{b,e:=os.ReadFile(path);if e!=nil||len(b)>32*1024*1024{fail()};var p []Profile;if json.Unmarshal(b,&p)!=nil{fail()};return p}
+func readCapped(path string,limit int64)([]byte,error){f,e:=os.Open(path);if e!=nil{return nil,e};defer f.Close();b,e:=io.ReadAll(io.LimitReader(f,limit+1));if e!=nil{return nil,e};if int64(len(b))>limit{return nil,fmt.Errorf("file exceeds cap")};return b,nil}
+func read(path string)[]Profile{b,e:=readCapped(path,32*1024*1024);if e!=nil{fail()};var p []Profile;if json.Unmarshal(b,&p)!=nil{fail()};return p}
 func write(path string,b []byte){if os.WriteFile(path,b,0600)!=nil{fail()}}
 func main(){
  if len(os.Args)<3{fail()};a:=os.Args
  switch a[1]{
+ case "personal-import":
+ if len(a)!=4{fail()};p,ok:=personalProfiles(a[2]);if !ok{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>256*1024{fail()};write(a[3],b)
+ case "subscription-url":
+ if len(a)!=3{fail()};u,ok:=subscriptionURL(a[2]);if !ok{fail()};fmt.Print(u)
+ case "subscription-import":
+ if len(a)!=4{fail()};raw,e:=readCapped(a[2],512*1024);if e!=nil{fail()};p,ok:=subscriptionProfiles(raw);if !ok{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>256*1024{fail()};write(a[3],b)
+ case "personal-count":
+ if len(a)!=3{fail()};p:=read(a[2]);if len(p)>32{fail()};fmt.Printf("PRIVATE|%d\n",len(p))
  case "import":
  if len(a)!=4&&len(a)!=5{fail()};maxBytes:=32*1024*1024;if len(a)==5{v,e:=strconv.Atoi(a[4]);if e!=nil||v<1||v>maxBytes{fail()};maxBytes=v};f,e:=os.Open(a[2]);if e!=nil{fail()};defer f.Close();st,e:=f.Stat();if e!=nil||st.Size()>16*1024*1024{fail()}
  s:=bufio.NewScanner(f);s.Buffer(make([]byte,4096),65536);seen:=map[string]bool{};p:=[]Profile{}
@@ -45,17 +171,16 @@ func main(){
  if s.Err()!=nil||len(p)==0{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>maxBytes{fail()};write(a[3],b);fmt.Println(len(p))
  case "list":
  p:=read(a[2]);m:=map[string]int{};for _,x:=range p{m[x.Country]++};keys:=[]string{};for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("%s|%d\n",k,m[k])}
- case "health","scan-prepare","prune":
+ case "health","scan-prepare","scan-plan","scan-page","prune":
  healthCommand(a)
+ case "standby-config":
+ if len(a)!=4{fail()};b,e:=readCapped(a[2],128*1024);if e!=nil{fail()};var cfg M;if json.Unmarshal(b,&cfg)!=nil||!standbyConfig(cfg){fail()};b,e=json.Marshal(cfg);if e!=nil{fail()};write(a[3],b)
+ case "warp-prepare":
+ if len(a)!=3{fail()};b,e:=json.Marshal(configFor(nil,a[2]));if e!=nil{fail()};write(filepath.Join(a[2],"candidate-0.json"),b)
  case "prepare":
- if (len(a)!=6&&len(a)!=7)||!(a[3]=="AA"||cc.MatchString(a[3])){fail()}
- p:=read(a[2]);candidates:=[]Profile{};for _,x:=range p{if a[3]=="AA"||x.Country==a[3]{candidates=append(candidates,x)}};if len(candidates)==0{fail()}
- if len(a)==7 {picked,ok:=pickManual(candidates,a[3],a[6]);if !ok{fail()};writeCandidates([]Profile{picked},a[4]);return}
- rand.New(rand.NewSource(time.Now().UnixNano())).Shuffle(len(candidates),func(i,j int){candidates[i],candidates[j]=candidates[j],candidates[i]})
- prev,_:=os.ReadFile(a[5]);hp:=filepath.Join(filepath.Dir(a[2]),"health-v2.tsv");now:=time.Now().Unix();rankHistory(candidates,readHealth(hp),healthHistory(hp,now),strings.TrimSpace(string(prev)),now)
- avoid,_:=os.ReadFile(filepath.Join(a[4],"avoid")); candidates=deferAvoided(candidates,strings.Fields(string(avoid)))
- if len(candidates)>6{candidates=candidates[:6]}
- writeCandidates(candidates,a[4])
+ if len(a)!=7||!cc.MatchString(a[3])||allowed(a[3],"00","AA"){fail()}
+ p:=read(a[2]);picked,ok:=pickManual(p,a[3],a[6]);if !ok{fail()};writeCandidates([]Profile{picked},a[4])
+
  default:fail()
  }
 }
@@ -65,6 +190,6 @@ var shortID=regexp.MustCompile("^[0-9a-f]{10}$")
 func pickManual(p []Profile,country,prefix string)(Profile,bool){
  var found Profile; n:=0
  if country=="AA"||country=="00"||!cc.MatchString(country)||len(prefix)!=10||!shortID.MatchString(prefix){return found,false}
- for _,x:=range p{if x.Country==country&&hexID.MatchString(x.ID)&&strings.HasPrefix(x.ID,prefix){found=x;n++}}
+ for _,x:=range p{if (x.Country==country||country=="ZZ")&&hexID.MatchString(x.ID)&&strings.HasPrefix(x.ID,prefix){found=x;n++}}
  return found,n==1
 }

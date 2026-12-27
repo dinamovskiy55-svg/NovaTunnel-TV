@@ -10,8 +10,11 @@ app = pathlib.Path("app")
 dist = pathlib.Path("dist")
 dst = app / "backend"
 dst.mkdir(exist_ok=True)
-for path in (pathlib.Path("controller.sh"), dist / "catalog-tool", dist / "catalog-tool-armv7"):
+for path in (pathlib.Path("controller.sh"), dist / "catalog-tool", dist / "catalog-tool-armv7", dist / "xray-arm64", dist / "xray-armv7", dist / "aether-arm64", dist / "aether-armv7", dist / "hev-arm64", dist / "hev-armv7", dist / "seed.json"):
     shutil.copyfile(path, dst / path.name)
+if (dist / "XRAY-LICENSE.txt").is_file(): shutil.copyfile(dist / "XRAY-LICENSE.txt", dst / "XRAY-LICENSE.txt")
+for notice in pathlib.Path("licenses-tv").glob("*.txt"):
+    shutil.copyfile(notice, dst / notice.name)
 def digest(name):
     return hashlib.sha256((dst / name).read_bytes()).hexdigest()
 sizes = json.loads((dist / "setup-sizes.json").read_text())
@@ -20,7 +23,7 @@ def kib(n):
     return ((n + 4095) // 4096) * 4
 def space_values(arch, helper):
     s = sizes[arch]
-    base = kib((dst / "controller.sh").stat().st_size) + kib((dst / helper).stat().st_size)
+    base = kib((dst / "controller.sh").stat().st_size) + kib((dst / helper).stat().st_size) + kib((dst / "seed.json").stat().st_size)
     xz, x = kib(s["xray.zip"]["archive"]), kib(s["xray.zip"]["installed"])
     az, a = kib(s["aether.tar.gz"]["archive"]), kib(s["aether.tar.gz"]["installed"])
     h = kib(s["hev"]["installed"])
@@ -34,6 +37,11 @@ def pinned_script(path):
     shell = pathlib.Path(path).read_text()
     shell = shell.replace("@CONTROLLER_SHA@", digest("controller.sh")).replace("@CATALOG_SHA@", digest("catalog-tool"))
     shell = shell.replace("@CATALOG_ARM_SHA@", digest("catalog-tool-armv7"))
+    shell = shell.replace("@XRAY_ARM64_SHA@", digest("xray-arm64")).replace("@XRAY_ARMV7_SHA@", digest("xray-armv7"))
+    for core in ("aether", "hev"):
+        for arch in ("arm64", "armv7"):
+            shell = shell.replace("@"+core.upper()+"_"+arch.upper()+"_SHA@", digest(core+"-"+arch))
+    shell = shell.replace("@SEED_SHA@", digest("seed.json"))
     shell = shell.replace("@SPACE_ARM64@", space64).replace("@SPACE_ARMV7@", space32)
     assert "@SPACE_ARM64@" not in shell and "@SPACE_ARMV7@" not in shell
     assert "@CATALOG_ARM_SHA@" not in shell

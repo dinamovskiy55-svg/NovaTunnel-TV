@@ -53,3 +53,24 @@ func TestScanHistory(t *testing.T){
  if e:=os.WriteFile(p,[]byte(data),0600);e!=nil{t.Fatal(e)}
  h:=healthHistory(p,now)[id];if h.Good!=1||h.Total!=3{t.Fatal(h)}
 }
+
+func TestManualScanPlanAndPages(t *testing.T){
+ now:=int64(100000);p:=[]Profile{};for i:=0;i<45;i++{p=append(p,Profile{ID:fmt.Sprintf("%064x",i),Country:"UA"})}
+ h:=map[string]Health{p[0].ID:{"OK",20,now,6,6}}
+ ids:=scanPlan(p,h,now);if len(ids)!=45||ids[0]==p[44].ID{t.Fatal("plan")}
+ seen:=map[string]bool{}
+ for _,offset:=range []int{0,20,40}{page,ok:=scanPage(p,ids,offset);if !ok||len(page)>20{t.Fatal("page")};for _,x:=range page{if seen[x.ID]{t.Fatal("duplicate")};seen[x.ID]=true}}
+ if len(seen)!=45{t.Fatal("missing server")}
+ if _,ok:=scanPage(p,ids,45);ok{t.Fatal("past end")}
+ if _,ok:=scanPage(nil,ids,0);ok{t.Fatal("missing profile")}
+}
+
+func TestPersonalManualSelection(t *testing.T){
+ a:="0123456789aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";b:="0123456789bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";p:=[]Profile{{Country:"UA",ID:a}};if x,ok:=pickManual(p,"ZZ","0123456789");!ok||x.ID!=a{t.Fatal("personal selection")};if len(subset(p,"ZZ"))!=1{t.Fatal("personal list")};if _,ok:=pickManual(append(p,Profile{Country:"DE",ID:b}),"ZZ","0123456789");ok{t.Fatal("ambiguous personal selection")}
+}
+
+func TestSeparateScanMeasurements(t *testing.T){
+ id:=fmt.Sprintf("%064x",1);now:=int64(100000);dir:=t.TempDir();q:=filepath.Join(dir,"quick");s:=filepath.Join(dir,"speed");os.WriteFile(q,[]byte(fmt.Sprintf("%s %d 1 80 3 3\n",id,now)),0600);os.WriteFile(s,[]byte(fmt.Sprintf("%s %d 1234\n",id,now)),0600);if readQuick(q,now)[id].Reachable!=1||readScanSpeed(s,now)[id].Rate!=1234{t.Fatal("measurement missing")};if len(readQuick(q,now+86400))!=0||len(readScanSpeed(s,now+86400))!=0{t.Fatal("expired measurement")}
+}
+
+func TestHealthPages(t *testing.T){for _,x:=range [][4]int{{451,0,0,200},{451,200,200,400},{451,400,400,451},{451,600,0,200},{0,0,0,0}}{a,b:=healthBounds(x[0],x[1]);if a!=x[2]||b!=x[3]{t.Fatal(x,a,b)}}}

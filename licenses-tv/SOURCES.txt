@@ -1,0 +1,5 @@
+Bundled upstream Linux binaries (unmodified):
+Xray 26.12.22 (MPL-2.0): https://github.com/XTLS/Xray-core/tree/v26.12.22
+Aether 2.5.4 (AGPL-3.0): https://github.com/patterniha/Aether/tree/v2.5.4
+HEV 2.21.0 (MIT): https://github.com/heiher/hev-socks5-tunnel/tree/2.21.0
+See the exact release pages for source archives and build instructions. Public alpha. Unmodified upstream release binaries. Corresponding source and build instructions are available without charge from the exact versioned upstream source links above and the release pages. No user identity is included.

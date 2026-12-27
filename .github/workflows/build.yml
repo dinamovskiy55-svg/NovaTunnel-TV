@@ -44,8 +44,13 @@ jobs:
           (cd catalog && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GO111MODULE=off go build -trimpath -ldflags="-s -w" -o ../dist/catalog-tool .)
           (cd catalog && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GO111MODULE=off go build -trimpath -ldflags="-s -w" -o ../dist/catalog-tool-armv7 .)
           file dist/catalog-tool dist/catalog-tool-armv7
+          (cd catalog && GO111MODULE=off go build -o ../dist/catalog-tool-host .)
+      - name: Test emitted configuration on Xray 26.12.22 (Linux x64)
+        run: python3 scripts/test_modern_xray.py
       - name: Verify fresh-install upstream downloads
         run: python3 scripts/check_setup_sources.py
+      - name: Build validated public catalog seed
+        run: python3 scripts/build_seed.py
       - name: Install pinned LG CLI
         run: npm install --global @webos-tools/cli@3.0.2
       - name: Package webOS application
@@ -55,18 +60,19 @@ jobs:
           python3 -c 'from pathlib import Path; s=Path("app/index.html").read_text(); Path("/tmp/nova-staged.js").write_text(s.split("<script>")[1].split("</script>")[0])'
           node --check /tmp/nova-staged.js
           ares-package --no-minify -o dist app
-          test -s dist/com.novatunnel.tv_0.7.4_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.7.4_all.ipk
-          cp controller.sh scripts/import_profiles.py scripts/install.sh INSTALL-RU.md INSTALL-EN.md dist/
-          (cd dist && sha256sum *.ipk controller.sh import_profiles.py catalog-tool catalog-tool-armv7 install.sh INSTALL-RU.md INSTALL-EN.md > SHA256SUMS)
-          (cd dist && zip ../NovaTunnel-TV-0.7.4-install.zip *.ipk controller.sh import_profiles.py catalog-tool catalog-tool-armv7 install.sh INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
+          test -s dist/com.novatunnel.tv_0.9.2_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.9.2_all.ipk
+          cp INSTALL-RU.md INSTALL-EN.md dist/
+          (cd dist && sha256sum com.novatunnel.tv_0.9.2_all.ipk > SHA256SUMS)
+          (cd dist && zip ../NovaTunnel-TV-0.9.2-install.zip com.novatunnel.tv_0.9.2_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.7.4-alpha
+          name: NovaTunnel-TV-0.9.2-alpha
           path: |
-            dist/
-            NovaTunnel-TV-0.7.4-install.zip
+            dist/com.novatunnel.tv_0.9.2_all.ipk
+            dist/SHA256SUMS
+            NovaTunnel-TV-0.9.2-install.zip
           if-no-files-found: error
   prepare-release:
     needs: package
@@ -82,12 +88,12 @@ jobs:
     steps:
       - name: Prepare draft for owner review
         run: |
-          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.7.4-alpha -D bundle
-          test -s bundle/NovaTunnel-TV-0.7.4-install.zip
+          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.9.2-alpha -D bundle
+          test -s bundle/NovaTunnel-TV-0.9.2-install.zip
           cd bundle
-          sha256sum NovaTunnel-TV-0.7.4-install.zip > NovaTunnel-TV-0.7.4-install.zip.sha256
-          if gh release view v0.7.4-alpha >/dev/null 2>&1; then
+          sha256sum NovaTunnel-TV-0.9.2-install.zip > NovaTunnel-TV-0.9.2-install.zip.sha256
+          if gh release view v0.9.2-alpha >/dev/null 2>&1; then
             echo "Release already exists; not replacing it."
           else
-            gh release create v0.7.4-alpha NovaTunnel-TV-0.7.4-install.zip NovaTunnel-TV-0.7.4-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.7.4 Alpha" --notes "Experimental rooted LG webOS ARM64/ARMv7 LAN and experimental Wi-Fi client (ARMv7 experimental). Read the included Russian or English installation guide. Fresh-device installer not yet hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch. Public relays are untrusted. No private identity bundled."
+            gh release create v0.9.2-alpha NovaTunnel-TV-0.9.2-install.zip NovaTunnel-TV-0.9.2-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.9.2 Alpha" --notes "Public alpha: manual exit selection, three scan modes, personal catalogs, bounded recovery, LAN and experimental Wi-Fi; ARMv7 experimental. Read the included Russian or English installation guide. Fresh-device installer not yet hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch. Public relays are untrusted. No private identity bundled."
           fi

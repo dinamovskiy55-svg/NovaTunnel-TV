@@ -6,7 +6,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 BASE=/var/lib/novatunnel-tv
 RUN="$BASE/run"
-FILES="xray aether hev catalog-tool controller.sh aether-masque.toml"
+FILES="xray aether hev catalog-tool controller.sh aether-masque.toml seed.json"
 die(){ REASON="$*"; exit 1; }
 early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 0; }
 # PREFLIGHT
@@ -57,7 +57,8 @@ say CHECK
 rm -f "$BASE/setup-error"
 # Accept a single unambiguous IPv4 default via a physical LAN/Wi-Fi device.
 network_path() {
-  ip -4 route show default | awk '
+  ROUTES=$(ip -4 route show default) || return 1
+  printf '%s\n' "$ROUTES" | awk '
     $1=="default" {
       n++; g=""; d=""; bad=0; gc=0; dc=0
       for(i=2;i<=NF;i++){
@@ -74,7 +75,7 @@ network_path() {
 }
 NET=$(network_path) || die "Connect LAN or Wi-Fi with one IPv4 default route"
 if ip link show novatvtest >/dev/null 2>&1; then die "Existing VPN interface"; fi
-for route in 0.0.0.0/1 128.0.0.0/1 162.159.198.2/32; do
+for route in 0.0.0.0/1 128.0.0.0/1 162.159.198.2/32 162.159.198.1/32; do
   R=$(ip -4 route show exact "$route") || die "Route inspection failed"
   [ -z "$R" ] || die "Existing VPN route"
 done
@@ -102,7 +103,7 @@ PEAK=$P1; [ "$P2" -le "$PEAK" ] || PEAK=$P2; [ "$P3" -le "$PEAK" ] || PEAK=$P3
 require_space "$((PEAK+RESERVE))" setup
 SRC=""
 for d in /media/developer/apps/usr/palm/applications/com.novatunnel.tv/backend /media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend; do
-  if [ -f "$d/controller.sh" ] && [ -f "$d/$HELPER" ]; then SRC="$d"; break; fi
+  if [ -f "$d/controller.sh" ] && [ -f "$d/$HELPER" ] && [ -f "$d/seed.json" ]; then SRC="$d"; break; fi
 done
 [ -n "$SRC" ] || die "Bundled components not found"
 W=$(mktemp -d "$BASE/.setup.XXXXXX")
@@ -110,6 +111,8 @@ for f in controller.sh catalog-tool; do
   name="$f"; [ "$f" != catalog-tool ] || name="$HELPER"
   cp "$SRC/$name" "$W/$f" || die "Cannot copy bundled components"; chmod 700 "$W/$f"; done
 (cd "$W" && printf '%s  controller.sh\n%s  catalog-tool\n' '@CONTROLLER_SHA@' "$HELPER_SHA" | sha256sum -c - >/dev/null) || die "Bundled checksum mismatch"
+cp "$SRC/seed.json" "$W/seed.json" || die "Bundled seed missing"
+(cd "$W" && printf '%s  seed.json\n' '@SEED_SHA@' | sha256sum -c - >/dev/null) || die "Bundled seed checksum mismatch"
 sh -n "$W/controller.sh" || die "Controller syntax failed"
 fetch(){
   check_stop
@@ -119,9 +122,9 @@ fetch(){
 say XRAY
 require_space "$((XZIP_K+X_K+RESERVE))" Xray
 if [ "$ARCH" = armv7 ]; then
-fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm32-v7a.zip' xray.zip 2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b "$XZIP_K"
+fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-arm32-v7a.zip' xray.zip e3cc6a228c80c19083cb5a4499d84c060bfa27f8273af22ef88a74ca0aa3cfe6 "$XZIP_K"
 else
-fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm64-v8a.zip' xray.zip 1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d "$XZIP_K"
+fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-arm64-v8a.zip' xray.zip 8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6 "$XZIP_K"
 fi
 unzip -o "$W/xray.zip" xray -d "$W" >/dev/null || die "Xray extraction failed"
 rm -f "$W/xray.zip"
@@ -147,21 +150,32 @@ chmod 700 "$W/xray" "$W/aether" "$W/hev"
 # Exercise catalog helper before publishing files, with no external input.
 printf '[]\n' > "$W/empty.json"
 "$W/catalog-tool" list "$W/empty.json" >/dev/null || die "Catalog helper incompatible"
+"$W/catalog-tool" list "$W/seed.json" >/dev/null || die "Bundled seed invalid"
 check_stop
 require_space "$RESERVE" WARP
 say WARP
 cd "$W"
-"$W/aether" --masque --peer 162.159.198.2:500 --tls-verify --bind 127.0.0.1:1819 --masque-config "$W/aether-masque.toml" >"$W/registration.log" 2>&1 &
-A=$!
-N=0; OK=0
-while [ "$N" -lt 12 ]; do
-  check_stop
-  kill -0 "$A" 2>/dev/null || die "WARP registration stopped"
-  if curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 https://www.cloudflare.com/cdn-cgi/trace | grep -q '^warp=on$'; then OK=1; break; fi
-  N=$((N+1)); sleep 3
+OK=0
+# Registration has no TUN and does not change system routes.
+for GATEWAY in 162.159.198.2 162.159.198.1; do
+  for PORT in 500 443 1701; do
+    check_stop
+    [ "$(network_path)" = "$NET" ] || die "Network changed during installation; retry"
+    "$W/aether" --masque --peer "$GATEWAY:$PORT" --tls-verify --bind 127.0.0.1:1819 --masque-config "$W/aether-masque.toml" >"$W/registration.log" 2>&1 &
+    A=$!
+    N=0
+    while [ "$N" -lt 4 ]; do
+      check_stop
+      kill -0 "$A" 2>/dev/null || break
+      if curl -q -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 https://www.cloudflare.com/cdn-cgi/trace | grep -q '^warp=on$'; then OK=1; break; fi
+      N=$((N+1)); [ "$N" -ge 4 ] || sleep 3
+    done
+    kill "$A" 2>/dev/null || true; wait "$A" 2>/dev/null || true; A=""
+    [ "$OK" = 0 ] || break
+  done
+  [ "$OK" = 0 ] || break
 done
-kill "$A" 2>/dev/null || true; wait "$A" 2>/dev/null || true; A=""
-[ "$OK" = 1 ] && [ -s "$W/aether-masque.toml" ] || die "WARP registration could not be verified"
+[ "$OK" = 1 ] && [ -s "$W/aether-masque.toml" ] || die "WARP registration could not be verified on available gateways"
 chmod 600 "$W/aether-masque.toml"
 check_stop
 require_space 32768 finish
@@ -169,7 +183,7 @@ say FINISH
 for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installation changed concurrently"; done
 COMMITTING=1
 # Publish controller last: the UI cannot see an installed controller too early.
-for f in xray aether hev catalog-tool aether-masque.toml controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.4' ] || die "Controller version mismatch"
+for f in xray aether hev catalog-tool aether-masque.toml seed.json controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.2' ] || die "Controller version mismatch"
 printf '%s\n' OFF > "$BASE/last-state"
 SUCCESS=1

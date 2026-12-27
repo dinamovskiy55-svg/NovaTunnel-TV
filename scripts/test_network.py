@@ -11,7 +11,7 @@ class NetworkTests(unittest.TestCase):
         if expect is None:self.assertNotEqual(r.returncode,0,route)
         else:self.assertEqual((r.returncode,r.stdout.strip()),(0,expect))
     def test_interfaces(self):
-        for path in ["controller.sh","scripts/install.sh","scripts/setup_bundled.sh"]:
+        for path in ["controller.sh","scripts/setup_bundled.sh"]:
             source=pathlib.Path(path).read_text()
             for route,expect in [
                 ("default via 192.168.1.1 dev eth0","192.168.1.1 eth0"),
