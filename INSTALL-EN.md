@@ -1,6 +1,6 @@
-# NovaTunnel TV 0.9.30 public alpha
+# NovaTunnel TV 0.9.31 public alpha
 
-## 0.9.30: internal reliability
+## 0.9.31: internal reliability
 
 Component replacement uses a durable journal and a checksum-verified rollback copy. After a power loss, the recovery action checks that no VPN processes/routes remain, restores the old components and retries safely. Recognizable app backups are bounded to two; unknown folders, WARP identity and personal profiles are untouched. A combined local snapshot replaces separate status and traffic queries. Worker identity uses PID, boot ID and process start ticks where available. DNS/IPv6 routing remains unchanged. Update bundled backend to 0.9.30 while disconnected.
 

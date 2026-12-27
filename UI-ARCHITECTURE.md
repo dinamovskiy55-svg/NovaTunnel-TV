@@ -1,4 +1,4 @@
-# NovaTunnel TV 0.9.30 interface map
+# NovaTunnel TV 0.9.31 interface map
 
 The interface is an ES5-compatible local webOS application. Its state machine and
 controller protocol requires backend 0.9.30. Discovery and active health checks were revised; initial VPN connection proof and routing safeguards are unchanged. The service allowlist additionally distinguishes automatic personal startup scans from manual quality scans.
