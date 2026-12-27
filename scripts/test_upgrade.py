@@ -18,7 +18,7 @@ class UpgradeTest(unittest.TestCase):
             base.mkdir(mode=0o700)
             src.mkdir()
             old = b"#!/bin/sh\nprintf '%s\\n' 0.8.0\n"
-            new = b"#!/bin/sh\nprintf '%s\\n' 0.9.18\n"
+            new = b"#!/bin/sh\nprintf '%s\\n' 0.9.19\n"
             helper = b"#!/bin/sh\nexit 0\n"
             xray = b"#!/bin/sh\nprintf '%s\\n' 'Xray 26.12.22'\n"
             for name in ("controller.sh", "catalog-tool", "xray", "aether", "hev"):
