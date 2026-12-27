@@ -4,7 +4,7 @@ const html=fs.readFileSync('app/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
 function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
- const elements={},calls=[],queue=[];let tick,keyHandler,phase=status,listing=initial,now=1000000,traffic='TRAFFIC|12000000|1000000';
+ const elements={},calls=[],queue=[];let tick,keyHandler,phase=status,listing=initial,now=1700000000000,traffic='TRAFFIC|12000000|1000000';
  function element(){return {disabled:false,hidden:false,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
  const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
