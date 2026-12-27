@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.17: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.18: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -41,8 +41,8 @@ network_path() {
     END{if(n==1&&ok==1)print gw,dev;else exit 1}'
 }
 local_link_state() {
-  NPATH=$(network_path) || { echo NO_ROUTE; return; }
-  DEV=$(printf '%s\n' "$NPATH" | awk '{print $2}')
+  if [ "$#" -gt 0 ]; then NPATH="$1"; else NPATH=$(network_path) || { echo NO_ROUTE; return; }; fi
+  DEV=${NPATH#* }
   CARRIER=""
   if [ -r "/sys/class/net/$DEV/carrier" ]; then read -r CARRIER < "/sys/class/net/$DEV/carrier" 2>/dev/null || CARRIER=""; fi
   if [ "$CARRIER" = 0 ]; then echo DOWN; else echo READY; fi
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.17
+  echo 0.9.18
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.17'
+  echo 'BACKEND|0.9.18'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -146,7 +146,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.17\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.18\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -155,6 +155,9 @@ diagnostics)
   for f in xray aether hev catalog-tool; do
     if [ -x "$BASE/$f" ] && [ ! -L "$BASE/$f" ]; then printf '%s: present\n' "$f"; else printf '%s: missing or unsafe\n' "$f"; fi
   done
+  if [ -f "$BASE/hev.yml" ] && [ ! -L "$BASE/hev.yml" ]; then
+    awk '$1=="mtu:" || $1=="tcp-buffer-size:" || $1=="udp-recv-buffer-size:" || $1=="task-stack-size:" {print "HEV " $1 " " $2}' "$BASE/hev.yml"
+  fi
   if [ -d "$RUN" ]; then echo "Session lock: active"; echo "Core version probe: disconnect VPN first"; else
     echo "Session lock: idle"
     if [ -x "$BASE/xray" ] && [ ! -L "$BASE/xray" ]; then "$BASE/xray" version 2>/dev/null | head -n 1 | cut -c 1-160; fi
@@ -300,7 +303,7 @@ speed)
   case "$START" in ''|*[!0-9]*) echo "SPEED_ERROR: timer unavailable"; exit 0;; esac
   I=1
   while [ "$I" -le "$STREAMS" ]; do
-    curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --max-time 15 --max-filesize "$BYTES" -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_total}\n' "https://speed.cloudflare.com/__down?bytes=$BYTES" > "$TMP/result-$I" 2>/dev/null &
+    curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --max-time 15 --max-filesize "$BYTES" -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_total}\n' "https://speed.cloudflare.com/__down?bytes=$BYTES" > "$TMP/result-$I" 2>/dev/null &
     PIDS="$PIDS $!"
     I=$((I+1))
   done
@@ -446,7 +449,7 @@ supervisor)
     fi
     RETRIES=$((RETRIES+1))
     if [ "$RETRIES" -gt 3 ]; then if [ -f "$RUN/pin" ]; then RESULT="ERROR: selected server unavailable; choose another"; elif [ "$RESULT" = "RETRY: country exits unavailable" ]; then RESULT="ERROR: country exits unavailable"; else RESULT="ERROR: automatic reconnect exhausted"; fi; break; fi
-    DELAY=$((RETRIES*10))
+    case "$RETRIES" in 1) DELAY=3;; 2) DELAY=10;; *) DELAY=20;; esac
     say "RECONNECTING $RETRIES 3"
     while [ "$DELAY" -gt 0 ] && [ ! -f "$RUN/stop" ]; do sleep 1; DELAY=$((DELAY-1)); done
   done
@@ -463,6 +466,7 @@ esac
 A="" X="" H="" P="" R1="" R2="" L="" B=""
 FAIL="OFF"
 ACTION="$1"
+START_UPTIME=$(awk '{print int($1)}' /proc/uptime)
 SUPERVISED=0
 [ "${4:-}" != supervised ] || SUPERVISED=1
 remove_route() {
@@ -509,9 +513,8 @@ standby_probe() (
     ./xray run -test -c "$RUN/standby.json" >/dev/null 2>&1 || continue
     ./xray run -c "$RUN/standby.json" >/dev/null 2>&1 &
     SP=$!
-    sleep 2
-    if kill -0 "$SP" 2>/dev/null; then
-      SD=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18793 --max-time 5 --max-filesize 65536 "$TRACE") || SD=""
+    if proxy_ready "$SP" 4969; then
+      SD=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18793 --max-time 5 --max-filesize 65536 "$TRACE") || SD=""
       SIP=$(printf '%s\n' "$SD" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
       SLOC=$(printf '%s\n' "$SD" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
       if [ -n "$SIP" ] && [ "$SIP" != "$ENTRY" ] && [ "$SLOC" = "$SC_COUNTRY" ]; then
@@ -569,6 +572,66 @@ avoid_candidate() {
   if printf '%s\n' "${ID:-}" | grep -Eq '^[0-9a-f]{64}$'; then printf '%s\n' "$ID" >> "$RUN/avoid"; printf '%s\n' "$ID" > "$RUN/last-failed"; fi
 }
 check_stop() { [ ! -f "$RUN/stop" ] || exit 0; }
+# Readiness instead of fixed startup sleeps; bounded, stop-aware, no external probe.
+# The port was checked before launch; only the subsequently started PID may pass.
+proxy_ready() {
+  PR_PID="$1"; PR_PORT="$2"; PR_N=0
+  while [ "$PR_N" -lt 3 ]; do
+    check_stop
+    kill -0 "$PR_PID" 2>/dev/null || return 1
+    if awk -v port="$PR_PORT" 'FNR>1 && $2=="0100007F:" port && $4=="0A"{ok=1} END{exit !ok}' /proc/net/tcp 2>/dev/null; then return 0; fi
+    [ "$PR_N" -lt 2 ] || break
+    sleep 1
+    PR_N=$((PR_N+1))
+  done
+  # Old webOS may not expose proc socket information. The actual HTTPS
+  # proof is still required, so keep the previous two-second wait fallback.
+  kill -0 "$PR_PID" 2>/dev/null
+}
+tun_ready() {
+  TR_N=0
+  while [ "$TR_N" -lt 4 ]; do
+    check_stop
+    kill -0 "$H" 2>/dev/null || return 1
+    ip link show "$TUN" >/dev/null 2>&1 && return 0
+    [ "$TR_N" -lt 3 ] || break
+    sleep 1
+    TR_N=$((TR_N+1))
+  done
+  return 1
+}
+# HEV terminates local TCP and relays it over SOCKS; outer MASQUE overhead
+# does not imply the same MTU for this virtual interface. Keep 1500 unless
+# the LAN MTU is explicitly smaller; do not touch the physical interface.
+# Adaptive memory profile uses documented HEV options; no session eviction.
+hev_profile() {
+  HEV_MTU=1500; HEV_PROFILE=balanced
+  if [ -r "/sys/class/net/$IFACE/mtu" ]; then
+    read -r PHY_MTU < "/sys/class/net/$IFACE/mtu" || PHY_MTU=""
+    case "$PHY_MTU" in ''|*[!0-9]*) ;; *) if [ "$PHY_MTU" -ge 1280 ] && [ "$PHY_MTU" -lt 1500 ]; then HEV_MTU="$PHY_MTU"; fi;; esac
+  fi
+  if ! optional_memory_ok 262144; then HEV_PROFILE=compact; fi
+}
+write_hev() {
+  cat > "$BASE/hev.yml" <<YAML
+tunnel:
+  name: novatvtest
+  mtu: $HEV_MTU
+  ipv4: 198.18.0.1
+socks5:
+  address: 127.0.0.1
+  port: 18792
+  udp: 'udp'
+YAML
+  if [ "$HEV_PROFILE" = compact ]; then
+    cat >> "$BASE/hev.yml" <<'YAML'
+misc:
+  task-stack-size: 65536
+  tcp-buffer-size: 32768
+  udp-recv-buffer-size: 262144
+YAML
+  fi
+}
 # Sequential, bounded fallback. Only two fixed upstream WARP peers.
 # Never touch a route owned by another process, and stop if cleanup fails.
 open_entry() {
@@ -605,10 +668,11 @@ open_entry() {
       ./aether --masque --peer "$PEER:$PORT" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" >> aether.log 2>&1 &
       A=$!
       ATTEMPT=0
+      if ! proxy_ready "$A" 071B; then ATTEMPT=3; fi
       while [ "$ATTEMPT" -lt 3 ]; do
         check_stop
         kill -0 "$A" 2>/dev/null || break
-        ENTRY_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 4 --max-filesize 65536 "$TRACE") || ENTRY_DATA=""
+        ENTRY_DATA=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --connect-timeout 3 --max-time 4 --max-filesize 65536 "$TRACE") || ENTRY_DATA=""
         check_stop
         if printf '%s\n' "$ENTRY_DATA" | grep -q '^warp=on$'; then
           ENTRY=$(printf '%s\n' "$ENTRY_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
@@ -652,6 +716,9 @@ cd "$BASE" || die "controller directory unavailable"
 for f in xray aether hev; do [ -x "$BASE/$f" ] || die "$f missing"; done
 [ -s "$BASE/aether-masque.toml" ] || die "MASQUE identity missing"
 case "$(uname -m)" in aarch64|armv7l|armv7) ;; *) die "unsupported architecture";; esac
+# Go runtime soft limit, not a hard cap. Only on memory-constrained TVs.
+# Inherited by Xray and the catalog helper; default runtime on other TVs.
+if ! optional_memory_ok 262144; then GOMEMLIMIT=128MiB; export GOMEMLIMIT; fi
 [ -c /dev/net/tun ] || die "TUN missing"
 [ -x /usr/bin/nohup ] || die "nohup missing"
 if ip link show "$TUN" >/dev/null 2>&1; then die "test TUN already exists"; fi
@@ -659,7 +726,7 @@ if ip link show "$TUN" >/dev/null 2>&1; then die "test TUN already exists"; fi
 NET=$(network_path) || retry "LAN or Wi-Fi IPv4 route unavailable"
 GW=${NET%% *}
 IFACE=${NET#* }
-case "$(local_link_state)" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
+case "$(local_link_state "$NET")" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
 for GATEWAY in "$PEER" "$ALT_PEER"; do
   EXISTING=$(ip -4 route show exact "$GATEWAY/32") || die "peer route inspection failed"
   [ -z "$EXISTING" ] || die "peer route already exists"
@@ -762,6 +829,7 @@ if [ "$1" = scan-worker ]; then
         ./aether --masque --peer "$GATEWAY:$PORT" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" >> aether.log 2>&1 &
         A=$!
         ATTEMPT=0
+        if ! proxy_ready "$A" 071B; then ATTEMPT=3; fi
         while [ "$ATTEMPT" -lt 3 ]; do
           check_stop
           kill -0 "$A" 2>/dev/null || break
@@ -868,9 +936,8 @@ EOF
     ./xray run -test -c "$C" > xray.log 2>&1 || { CONFIG_ERROR=1; return 1; }
     ./xray run -c "$C" >> xray.log 2>&1 &
     X=$!
-    sleep 2
-    check_stop
-    if kill -0 "$X" 2>/dev/null; then
+    if proxy_ready "$X" 4968; then
+      check_stop
       TRIES=$((TRIES+1))
       D=$(fetch_probe 18792 "$TRACE") || D=""
       if read_probe "$D" && [ "$CODE" = 200 ] && trace_fields "$D"; then
@@ -996,16 +1063,9 @@ else
     "$BASE/catalog-tool" prepare-auto "$LIST" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" "$BASE/health-v2.tsv" || die "no compatible servers in selected country"
   fi
 fi
-cat > "$BASE/hev.yml" <<'YAML'
-tunnel:
-  name: novatvtest
-  mtu: 1500
-  ipv4: 198.18.0.1
-socks5:
-  address: 127.0.0.1
-  port: 18792
-  udp: 'udp'
-YAML
+hev_profile
+write_hev || die "cannot write HEV configuration"
+journal "HEV_PROFILE $HEV_PROFILE mtu=$HEV_MTU"
 check_stop
  : > aether.log
 TRACE=https://www.cloudflare.com/cdn-cgi/trace
@@ -1042,10 +1102,9 @@ select_exit() {
     ./xray run -test -c "$C" > xray.log 2>&1 || { journal "EXIT_CONFIG_REJECTED"; continue; }
     ./xray run -c "$C" >> xray.log 2>&1 &
     X=$!
-    sleep 2
-    check_stop
-    if kill -0 "$X" 2>/dev/null; then
-      EXIT_DATA=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 "$TRACE") || EXIT_DATA=""
+    if proxy_ready "$X" 4968; then
+      check_stop
+      EXIT_DATA=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || EXIT_DATA=""
       EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
       EXIT_LOC=$(printf '%s\n' "$EXIT_DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
       if [ -n "$EXIT_IP" ]; then
@@ -1068,7 +1127,7 @@ select_exit() {
   return 1
 }
 select_exit "" 6 || {
-  WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || WITNESS=""
+  WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || WITNESS=""
   if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then
     touch "$RUN/entry-avoid"
     journal "EXIT_BATCH_SHARED_ENTRY_UNVERIFIED"
@@ -1080,7 +1139,24 @@ check_stop
 : > hev.log
 ./hev hev.yml >> hev.log 2>&1 &
 H=$!
-sleep 3
+if ! tun_ready; then
+  # Fall back to the original config only before installing any split routes.
+  kill "$H" 2>/dev/null || true
+  wait "$H" 2>/dev/null || true
+  H=""
+  if ip link show "$TUN" >/dev/null 2>&1; then die "TUN remains after HEV startup failure"; fi
+  if [ "$HEV_PROFILE" != balanced ] || [ "$HEV_MTU" != 1500 ]; then
+    check_stop
+    HEV_PROFILE=balanced; HEV_MTU=1500
+    write_hev || die "cannot write fallback HEV configuration"
+    journal "HEV_PROFILE_FALLBACK"
+    ./hev hev.yml >> hev.log 2>&1 &
+    H=$!
+    tun_ready || retry "Hev startup failed"
+  else
+    retry "Hev startup failed"
+  fi
+fi
 check_stop
 kill -0 "$H" || retry "Hev stopped"
 ip link show "$TUN" >/dev/null || die "TUN missing"
@@ -1092,7 +1168,7 @@ R2=1
 ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
 # HTTPS proof checks IPv4 routing and reports only validated public metadata.
 prove() {
-  DATA=$(curl -4fsS --noproxy '*' --max-time 10 "$TRACE") || return 1
+  DATA=$(curl -q -4fsS --proto '=https' --noproxy '*' --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
   NEW_LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
   NEW_COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}$' | head -n 1 | cut -d= -f2)
   NEW_PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
@@ -1103,11 +1179,11 @@ prove() {
     [ "$NEW_LOC" = "$WANT" ] && [ "$NEW_PUB" != "$ENTRY" ] || return 1
     if [ "$NEW_PUB" != "$EXIT_IP" ]; then
       # Accept rotation only if the new global exit agrees with the actual proxy.
-      E=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 10 "$TRACE") || return 1
+      E=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
       printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
       FRESH_ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
       [ -n "$FRESH_ENTRY" ] && [ "$NEW_PUB" != "$FRESH_ENTRY" ] || return 1
-      S=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 10 "$TRACE") || return 1
+      S=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
       S_IP=$(printf '%s\n' "$S" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
       S_LOC=$(printf '%s\n' "$S" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
       [ "$S_IP" = "$NEW_PUB" ] && [ "$S_LOC" = "$WANT" ] || return 1
@@ -1223,7 +1299,7 @@ switch_exit() {
   say "SWITCHING $SLOT"
   stop_standby
   journal "EXIT_SWITCH $SLOT"
-  E=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || return 1
+  E=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || return 1
   printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
   FRESH_ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
   [ -n "$FRESH_ENTRY" ] || return 1
@@ -1269,8 +1345,8 @@ record_exit
 # Remember only a globally proven connection. Never store relay credentials.
 if printf '%s %s\n' "$PEER" "$PORT" > "$RUN/entry-last.tmp"; then mv "$RUN/entry-last.tmp" "$BASE/entry-last" || true; fi
 rm -f "$RUN/entry-avoid"
-journal "CONNECTED $SLOT"
 BEGIN=$(uptime_s)
+case "$START_UPTIME:$BEGIN" in *[!0-9:]*|:*|*:) journal "CONNECTED $SLOT";; *) journal "CONNECTED $SLOT startup_seconds=$((BEGIN-START_UPTIME))";; esac
 case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
 if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
 NEXT=$((BEGIN+30))
@@ -1300,7 +1376,7 @@ while :; do
     avoid_candidate; retry "Xray exited"
   fi
   if ! kill -0 "$H" 2>/dev/null; then retry "Hev exited"; fi
-  case "$(local_link_state)" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
+  case "$(local_link_state "$NET")" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
   ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
   ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || retry "peer route changed"
   if [ "$NOW" -ge "$NEXT" ]; then
@@ -1308,14 +1384,16 @@ while :; do
     if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
     if prove; then
       MISSES=0
-      NEXT=$(($(uptime_s)+30))
+      PROBE_GAP=30
+      if [ "$LEASE" = 0 ] && [ "$ELAPSED" -ge 300 ]; then PROBE_GAP=45; fi
+      NEXT=$(($(uptime_s)+PROBE_GAP))
     else
       check_stop
       MISSES=$((MISSES+1))
       if [ "$MISSES" -ge 3 ]; then
-        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
+        WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
         if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
-        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
+        WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
         if [ "$SLOT" = 00 ]; then
           printf '%s\n' "$WITNESS" | grep -q '^warp=on$' || retry "Xray WARP unverified"
         else
