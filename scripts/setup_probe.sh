@@ -66,11 +66,16 @@ recover_stop() (
   mv "$RUN" "$DEST" || fail "cannot clear abandoned session"
   LOCK=""
   rm -rf "$DEST" || true
-  printf '%s\n' OFF
+  if [ "${1:-}" = status ]; then printf '%s\n' 'POWER_RECOVERED'; else printf '%s\n' OFF; fi
 )
 if [ -x "$BASE/controller.sh" ] && [ ! -L "$BASE/controller.sh" ]; then
-  if [ "$1" = status ] && pid_predates_boot; then
-    printf '%s\n' 'ERROR: worker stopped; inspect routes before restart'
+  if [ "$1" = status ]; then
+    if pid_predates_boot; then recover_stop status; exit 0; fi
+    CURRENT=$(/bin/sh "$BASE/controller.sh" status)
+    case "$CURRENT" in
+      'ERROR: worker stopped; inspect routes before restart') recover_stop status; exit 0;;
+    esac
+    printf '%s\n' "$CURRENT"
     exit 0
   fi
   if [ "$1" = stop ]; then
