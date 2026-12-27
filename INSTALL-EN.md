@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.26 public alpha
+# NovaTunnel TV 0.9.27 public alpha
+
+## 0.9.27: rebuilt TV interface
+
+A cohesive TV layout with separate countries, saved servers (including import/subscription), and free-server discovery screens. Country search, more direct add action and explicit confirmation before replacing personal profiles. Live throughput uses local tunnel counters automatically on visible dashboard/statistics screens; the Economy switch is retired, with previous background catalog refresh restrictions preserved. Root permission, reconnect protection and auto-connect remain explicit. Backend 0.9.25 is unchanged.
 
 ## 0.9.26: TV interface
 

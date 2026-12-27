@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.26 — public alpha
+# NovaTunnel TV 0.9.27 — public alpha
+
+## 0.9.27: rebuilt TV interface
+
+A cohesive TV layout with separate countries, saved servers (including import/subscription), and free-server discovery screens. Country search, more direct add action and explicit confirmation before replacing personal profiles. Live throughput uses local tunnel counters automatically on visible dashboard/statistics screens; the Economy switch is retired, with previous background catalog refresh restrictions preserved. Root permission, reconnect protection and auto-connect remain explicit. Backend 0.9.25 is unchanged.
 
 ## 0.9.26: TV interface
 
@@ -21,7 +25,7 @@ https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/ap
 - Xray 26.12.22, Aether 2.5.4 and HEV 2.21.0; architecture-specific ARM64/experimental ARMv7.
 - One mixed country scan: HTTPS reachability and country/IP proof, sequential time-limited download, retry only ambiguous candidates, non-destructive hiding. A healthy first pass uses one core launch. Throughput excludes time to first byte; at most 4 seconds total and 10 MB per candidate. Short/failed measurements may be unavailable.
 - Bundled public seed, cached catalog, optional daily refresh and one-shot HTTPS personal subscription import through verified WARP.
-- Four settings tabs, economy UI mode, traffic measurements, diagnostics, UI-only reset, and backups on bundled updates.
+- Three settings sections, automatic local traffic measurements, diagnostics, UI-only reset, and backups on bundled updates.
 - Single physical IPv4 default over ethN/wlanN, checked at startup and during connection. Bounded reconnect on network change and WARP gateway/port fallback including initial registration.
 
 Wi-Fi and ARMv7 are experimental; no guarantee of compatibility with all webOS firmware. Single unambiguous IPv4 gateway required. No full kill switch or general DNS/IPv6 enforcement, split tunneling or seamless roaming. Direct traffic may occur during reconnection. Public relays are untrusted. Stop can release an abandoned legacy session after confirming that no tunnel, routes or associated processes remain. This can unlock component upgrades without SSH after reboot. If routes or processes remain, recovery refuses to modify them. Real-TV validation remains necessary.
