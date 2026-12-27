@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.9: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.11: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.9
+  echo 0.9.11
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.9'
+  echo 'BACKEND|0.9.11'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -102,7 +102,7 @@ personal-import|personal-clear)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.9\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.11\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -330,7 +330,15 @@ supervisor)
   valid_slot "$SLOT" || exit 1
   printf '%s\n' "$$" > "$RUN/pid"
   RESULT="ERROR: recovery supervisor stopped"
+  POWER_WATCH=""
   finish_supervisor() {
+    if [ -n "$POWER_WATCH" ]; then kill "$POWER_WATCH" 2>/dev/null || true; wait "$POWER_WATCH" 2>/dev/null || true; POWER_WATCH=""; fi
+    # Only close our own UI after a power-triggered, successful network cleanup.
+    if [ -f "$RUN/power-off" ] && [ "$RESULT" = OFF ]; then
+      journal "TV_POWER_OFF"
+      "$BASE/catalog-tool" power-close >/dev/null 2>&1 || journal "TV_POWER_CLOSE_UNCONFIRMED"
+    fi
+    rm -f "$RUN/power-off"
     journal "SESSION_END $RESULT"
     printf '%s\n' "$RESULT" > "$BASE/last-state"
     rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed" "$RUN/pin" "$RUN/next" "$RUN/recent.tmp" "$RUN/live-request" "$RUN/live-state" "$RUN/live-links" "$RUN/live-catalog" "$RUN/entry-avoid" "$RUN/entry-last.tmp" "$RUN/sub-request" "$RUN/sub-state" "$RUN/sub-body" "$RUN/sub-new" "$RUN/sub-http"
@@ -338,6 +346,12 @@ supervisor)
   }
   trap finish_supervisor EXIT
   trap 'touch "$RUN/stop"' INT TERM HUP
+  # One read-only event subscription for the lifetime of the VPN supervisor.
+  # The worker and its route cleanup remain independent of the GUI.
+  if [ -x "$BASE/catalog-tool" ] && command -v luna-send >/dev/null 2>&1; then
+    "$BASE/catalog-tool" power-watch "$RUN" >/dev/null 2>&1 &
+    POWER_WATCH=$!
+  fi
   RETRIES=0
   while :; do
     if [ -f "$RUN/stop" ]; then RESULT=OFF; break; fi

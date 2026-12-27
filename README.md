@@ -27,3 +27,5 @@ Read INSTALL-RU.md or INSTALL-EN.md. Do not use the legacy SSH backend installer
 0.9.9: lower-overhead shell traffic readings, adaptive foreground sampling according to bridge latency (500–2000 ms), reduced UI-only polling when hidden, streaming catalog decoding/list/manual selection. VPN watchdog and data-plane settings unchanged. Update bundled backend to 0.9.9 while disconnected. Hardware performance gains still need measurement.
 
 0.9.10: automatic independent bit/s, kbit/s and Mbit/s display for live traffic, including small nonzero values; zero is distinct from missing data. No synthetic traffic. Backend 0.9.9 retained.
+
+0.9.11: automatic, session-scoped TV power-event subscription; explicit shutdown/standby requests invoke the existing stop path, no change to ordinary background playback or screen-only blanking. Close NovaTunnel only after successful cleanup. No new boot hooks or power-state changes. Unsupported or denied Luna events do not stop the VPN. Physical TV and Quick Start+ testing still required. Backend 0.9.11 required.

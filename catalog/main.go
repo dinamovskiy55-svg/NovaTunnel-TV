@@ -171,7 +171,10 @@ func walkProfiles(path string, visit func(Profile)) error {
 func read(path string)[]Profile{var p []Profile;if e:=walkProfiles(path,func(x Profile){p=append(p,x)});e!=nil{fail()};return p}
 func write(path string,b []byte){if os.WriteFile(path,b,0600)!=nil{fail()}}
 func main(){
- if len(os.Args)<3{fail()};a:=os.Args
+ a:=os.Args
+ if len(a)==2&&a[1]=="power-close"{if !closeNova(){fail()};return}
+ if len(a)<3{fail()}
+ if a[1]=="power-watch"{if len(a)!=3{fail()};powerWatch(a[2]);return}
  switch a[1]{
  case "personal-import":
  if len(a)!=4{fail()};p,ok:=personalProfiles(a[2]);if !ok{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>256*1024{fail()};write(a[3],b)
