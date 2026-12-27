@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful 0.7.4 build run ID"
+        description: "Approved build run (52079304809)"
         required: true
-        default: ""
+        default: "52079304809"
 permissions:
   contents: write
   actions: read
@@ -24,9 +24,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
-      APPROVED_SHA: '32765017e07254803d429e9376e6dde56ba6c4ce'
-      VERSION: '0.7.4'
+      SOURCE_RUN: '52079304809'
+      APPROVED_SHA: 'ab70012e8b2f540313fb0ec08a8fbccaddfceaa2'
+      VERSION: '0.9.3'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -38,14 +38,13 @@ jobs:
           python3 -c 'import json; x=json.load(open("/tmp/nova-run.json")); assert x["conclusion"]=="success" and x["headBranch"]=="main" and x["workflowName"]=="Build NovaTunnel TV"'
           SOURCE_SHA=$(python3 -c 'import json; print(json.load(open("/tmp/nova-run.json"))["headSha"])')
           if [ "$SOURCE_SHA" != "$APPROVED_SHA" ]; then
-            gh api "repos/$GH_REPO/compare/$APPROVED_SHA...$SOURCE_SHA" > /tmp/nova-compare.json
-            python3 -c 'import json; x=json.load(open("/tmp/nova-compare.json")); assert x["status"] in ("ahead","identical"); assert all(f["filename"]==".github/workflows/homebrew.yml" for f in x["files"])'
+            echo 'Source is not the approved tested commit' >&2; exit 1
           fi
           gh run download "$SOURCE_RUN" -n "NovaTunnel-TV-$VERSION-alpha" -D bundle
           mkdir -p publish
           python3 scripts/icons.py
           python3 scripts/homebrew_feed.py bundle publish "$VERSION"
-          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TVs. Existing installations: stop VPN and press Update components. Includes architecture-specific low-space installation with immediate archive cleanup, 2/4-stream download measurement and server management. The app downloads and verifies upstream cores and creates a local WARP identity. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
+          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TVs. Existing installations: stop VPN and press Update components. Includes safe recovery of abandoned sessions, manual exit selection, three server scan modes, personal profiles and bundled updates. The app downloads and verifies upstream cores and creates a local WARP identity. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
           cp "bundle/NovaTunnel-TV-$VERSION-install.zip" publish/
           (cd publish && sha256sum "NovaTunnel-TV-$VERSION-install.zip" > "NovaTunnel-TV-$VERSION-install.zip.sha256")
       - name: Publish UI and separate installation archive
@@ -65,9 +64,9 @@ jobs:
               fi
             done
             gh release upload homebrew icon.png apps.json --clobber
-            gh release edit homebrew --notes "NovaTunnel TV 0.7.4 Alpha. Existing installations: stop VPN, update in Homebrew and press Update components in NovaTunnel. Controller and helper are bundled. Fresh installations: install from Homebrew, open NovaTunnel and press Install VPN. The SSH installer remains a fallback. Rooted ARM64 or experimental ARMv7 webOS with LAN or experimental Wi-Fi. ARMv7 and webOS 3.9 are not hardware-tested; compatibility is not guaranteed. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release edit homebrew --notes "NovaTunnel TV 0.9.3 Alpha. Existing installations: update in Homebrew, press Stop to recover any abandoned session, then press Update components. Recovery refuses to remove active routes or processes. Fresh installations: install from Homebrew, open NovaTunnel and press Install VPN. Keep your existing identity and previous IPK. Rooted ARM64 or experimental ARMv7 webOS with LAN or experimental Wi-Fi. ARMv7 and webOS 3.9 are not hardware-tested; compatibility is not guaranteed. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           else
-            gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes first installation from the app and offline component upgrade for existing installations. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           fi
       - name: Verify published feed, IPK and installation archive
         run: |
