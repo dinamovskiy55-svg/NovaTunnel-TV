@@ -1,0 +1,5 @@
+{
+  "name": "com.novatunnel.tv.service",
+  "version": "0.9.19",
+  "main": "service.js"
+}
