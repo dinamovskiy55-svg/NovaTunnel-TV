@@ -30,7 +30,7 @@ func readHealthWithReasons(path string) (map[string]Health,map[string]string) {
   if e1!=nil||e2!=nil||at<=0{continue}
   hits,e3:=strconv.Atoi(v[4]);tries,e4:=strconv.Atoi(v[5])
   if e3!=nil||e4!=nil||hits<0||tries<0||tries>6||hits>tries||ms<0||ms>30000||(hits==0)!=(ms==0){continue}
-  if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3)||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{m[v[0]]=Health{v[1],ms,at,hits,tries};delete(reasons,v[0]);if len(v)==7&&allowed(v[6],"OK","NO_RESPONSE","LOCAL","GEO","REFERENCE","ENDPOINT"){reasons[v[0]]=v[6]}}
+  if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3)||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{m[v[0]]=Health{v[1],ms,at,hits,tries};delete(reasons,v[0]);if len(v)==7&&allowed(v[6],"OK","NO_RESPONSE","LOCAL","GEO","REFERENCE","ENDPOINT","CONFIG","SAME_IP","NO_GEO","UNSTABLE","HTTPS","CONNECT"){reasons[v[0]]=v[6]}}
  }
  return m,reasons
 }
@@ -43,8 +43,10 @@ func healthHistory(path string,now int64)map[string]History{
  s:=bufio.NewScanner(io.LimitReader(f,32*1024*1024))
  for s.Scan(){v:=strings.Fields(s.Text());if (len(v)!=6&&len(v)!=7)||!hexID.MatchString(v[0]){continue}
  at,e1:=strconv.ParseInt(v[3],10,64);hits,e2:=strconv.Atoi(v[4]);tries,e3:=strconv.Atoi(v[5])
- if e1!=nil||e2!=nil||e3!=nil||at<=0||at>now||now-at>604800||(tries!=6&&tries!=3)||hits<0||hits>tries{continue}
+ if e1!=nil||e2!=nil||e3!=nil||at<=0||at>now||now-at>604800||(tries!=6&&tries!=3&&!(tries==0&&len(v)==7&&v[6]=="CONNECT"&&v[1]=="PARTIAL"))||hits<0||hits>tries{continue}
  if v[1]!="OK"&&v[1]!="PARTIAL"&&v[1]!="FAIL"{continue}
+ // Local and reference failures are inconclusive, not historical server failures.
+ if len(v)==7&&allowed(v[6],"LOCAL","REFERENCE","CONFIG"){continue}
  h:=out[v[0]];h.Total++;if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3){h.Good++};out[v[0]]=h
  }
  return out
