@@ -3,10 +3,10 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const html=fs.readFileSync('app/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
-function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={}){
- const elements={},calls=[],queue=[];let tick,phase=status,listing=initial;
- function element(){return {disabled:false,hidden:true,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
- const doc={getElementById(id){return elements[id]||(elements[id]=element())},addEventListener(){},createElement:element};
+function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
+ const elements={},calls=[],queue=[];let tick,keyHandler,phase=status,listing=initial;
+ function element(){return {disabled:false,hidden:true,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
+ const doc={body:{className:''},activeElement:null,getElementById(id){return elements[id]||(elements[id]=element())},addEventListener(name,fn){if(name==='keydown')keyHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
@@ -42,8 +42,8 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const ctx={document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
- drain();
- return {calls,elements,connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(){tick();drain()},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v}};
+ if(startupMode){elements[startupMode==='pointer'?'modePointer':'modeRemote'].onclick();drain();}
+ return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(){tick();drain()},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v}};
 }
 let s=scenario('00|0');assert.deepEqual(s.calls,['catalog','status','refresh-list']);s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
 s=scenario('00|0\nUA|5');assert.deepEqual(s.calls,['catalog','status']);s.click();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);s.step();assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
@@ -79,3 +79,11 @@ s=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-automation':'{"refresh":t
 s=scenario('00|0\nHEALTH|1\nUA|4');s.elements.manage.onclick();s.step();assert.doesNotMatch(html,/id="(?:scanQuick|scanSpeed|filterQuick)"/);assert.match(s.elements.healthRows.children[0].children[1].textContent,/3\/3/);assert.ok(s.elements.healthRows.children.some(x=>/80.0 Мбит\/с/.test(x.children[1].textContent)));
 
 assert.doesNotMatch(html,/(?:^|[;{])inset\s*:/);assert.match(html,/#countryPanel\{position:fixed;top:4vh;right:8vw;bottom:4vh;left:8vw;/);assert.match(html,/#healthPanel\{position:fixed;top:4vh;right:8vw;bottom:4vh;left:8vw;/);assert.match(html,/#toolsPanel\{position:fixed;top:3vh;right:5vw;bottom:3vh;left:5vw;/);
+
+let modeTest=scenario('00|0\nUA|5','OFF','OFF',false,false,{},null);
+assert.equal(modeTest.elements.controlPanel.hidden,false);assert.equal(modeTest.calls.length,0);modeTest.step();assert.equal(modeTest.calls.length,0);
+assert.equal(modeTest.doc.activeElement,modeTest.elements.modeRemote);assert.ok(modeTest.key(39));assert.equal(modeTest.doc.activeElement,modeTest.elements.modePointer);assert.ok(modeTest.key(13));assert.equal(modeTest.elements.controlPanel.hidden,true);assert.equal(modeTest.doc.body.className,'pointerMode');assert.match(modeTest.elements.controlMode.textContent,/мышь/);
+assert.deepEqual(modeTest.calls,['catalog','status']);modeTest.elements.server.onclick();assert.equal(modeTest.elements.countryPanel.hidden,false);assert.equal(modeTest.doc.activeElement,modeTest.elements.modePointer);modeTest.elements.search.focus();assert.equal(modeTest.key(40),false);assert.ok(modeTest.key(461));assert.equal(modeTest.elements.countryPanel.hidden,true);
+modeTest.elements.tools.onclick();modeTest.elements.changeControl.onclick();assert.equal(modeTest.elements.controlPanel.hidden,false);modeTest.chooseMode('remote');assert.equal(modeTest.doc.body.className,'remoteMode');assert.equal(modeTest.doc.activeElement,modeTest.elements.changeControl);assert.deepEqual(modeTest.calls,['catalog','status']);
+let remembered=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-input-mode':'"pointer"'},null);assert.equal(remembered.doc.activeElement,remembered.elements.modePointer);assert.equal(remembered.calls.length,0);
+console.log('Startup mode selection and switching passed');
