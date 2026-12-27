@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful 0.9.23 build run ID"
+        description: "Successful 0.9.24 build run ID"
         required: true
         default: ""
 permissions:
@@ -26,7 +26,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
       APPROVED_SHA: ${{ github.sha }}
-      VERSION: '0.9.23'
+      VERSION: '0.9.24'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,7 +67,7 @@ jobs:
               fi
             done
             gh release upload homebrew discovery.txt icon.png apps.json --clobber
-            gh release edit homebrew --notes "NovaTunnel TV 0.9.23 Alpha. Fixes text and button overflow on TV settings and statistics; separates service status from diagnostic actions. Network behavior unchanged."
+            gh release edit homebrew --notes "NovaTunnel TV 0.9.24 Alpha. NovaTunnel is the primary service, including component installation and updates; optional root restoration and automatic retry. Homebrew remains available for emergency recovery."
           else
             gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" discovery.txt icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           fi
