@@ -9,6 +9,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn;if(name==='visibilitychange')visibilityHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
+ if(uri==='luna://org.webosbrew.hbchannel.service/elevateService'){assert.equal(JSON.parse(payload).id,'com.novatunnel.tv.service');calls.push('elevate own');queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  if(uri==='luna://com.novatunnel.tv.service/request'){const a=JSON.parse(payload).action;calls.push('own '+a);if(storage['test-own-fail']==='yes'){queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,notExecuted:true,errorText:'not elevated'})));return;}payload=JSON.stringify({command:a==='catalog'?'__CATALOG_COMMAND__':a==='status'?'__STATUS_COMMAND__':a==='stop'?'__STOP_COMMAND__':'controller.sh '+a});}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
@@ -171,3 +172,5 @@ let old=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-own-service':'true'
 assert.ok(old.calls.includes('own catalog'));assert.ok(old.calls.includes('catalog'));assert.ok(!old.calls.includes('own status'));
 old.connect();assert.ok(old.calls.includes('start-long 00'));assert.ok(!old.calls.includes('own start-long 00'));
 console.log('Own service, preflight fallback and hidden polling checks passed');
+
+let elev=scenario('00|0\nUA|5');elev.elements.tools.onclick();elev.elements.tabAdvanced.onclick();elev.elements.ownElevate.onclick();elev.step();assert.ok(elev.calls.includes('elevate own'));assert.ok(elev.calls.includes('own status'));elev.connect();assert.ok(elev.calls.includes('own start-long 00'));
