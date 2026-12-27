@@ -84,17 +84,24 @@ ip(){ if [ "$1" = link ] && [ "$#" -gt 2 ]; then return 1; fi; return 0; }
             if mode=="route":
                 mocks=mocks.replace("return 0; }","echo '0.0.0.0/1 dev novatvtest'; return 0; }")
             shell=shell.replace("export PATH","export PATH\n"+mocks)
-            if mode in ("crash","tamper"):
+            if mode in ("crash","tamper","crash_pre"):
                 crash_shell=shell.replace("export PATH\n","export PATH\n"+'mv(){ command mv "$@" || return $?; case "$2" in */base/xray) kill -KILL $$;; esac; }\n',1)
+                if mode=="crash_pre":
+                    # Kill at the first component staging copy, before transaction marker.
+                    crash_shell=shell.replace("export PATH\n","export PATH\n"+'cp(){ case "$2" in */.upgrade.*/*) kill -KILL $$;; esac; command cp "$@"; }\n',1)
                 crash=subprocess.run(["sh","-c",crash_shell],capture_output=True,text=True,timeout=10)
                 self.assertNotEqual(crash.returncode,0)
-                tx=base/".upgrade-transaction";self.assertTrue(tx.exists())
-                backup_name=tx.read_text().split()[0]
-                self.assertTrue((base/backup_name/"backup.sha256").exists())
-                self.assertEqual((base/"xray").read_bytes(),xray)
-                if mode=="tamper":(base/backup_name/"xray").write_bytes(b"tampered")
+                tx=base/".upgrade-transaction"
+                if mode=="crash_pre":
+                    self.assertFalse(tx.exists());self.assertEqual((base/"xray").read_bytes(),old);self.assertEqual((base/"run"/"upgrade-managed").read_text().strip(),"NOVA_JOURNAL_V1")
+                else:
+                    self.assertTrue(tx.exists())
+                    backup_name=tx.read_text().split()[0]
+                    self.assertTrue((base/backup_name/"backup.sha256").exists())
+                    self.assertEqual((base/"xray").read_bytes(),xray)
+                    if mode=="tamper":(base/backup_name/"xray").write_bytes(b"tampered")
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=10)
-            success=mode in ("ok","incremental","crash","retain")
+            success=mode in ("ok","incremental","crash","crash_pre","retain")
             self.assertEqual(p.returncode==0,success,p.stdout+p.stderr)
             if mode=="tamper":
                 self.assertTrue((base/".upgrade-transaction").exists())
@@ -102,6 +109,7 @@ ip(){ if [ "$1" = link ] && [ "$#" -gt 2 ]; then return 1; fi; return 0; }
                 self.assertEqual((base/"aether-masque.toml").read_text(),"private identity")
                 return
             self.assertFalse((base/".upgrade-transaction").exists())
+            if mode=="crash_pre":self.assertFalse(list(base.glob(".upgrade.??????")))
             if mode=="retain":
                 recognized=[q for q in base.glob("backup.*") if q.name!="backup.CUSTOM"]
                 self.assertEqual(len(recognized),2)
@@ -145,6 +153,7 @@ ip(){ if [ "$1" = link ] && [ "$#" -gt 2 ]; then return 1; fi; return 0; }
     def test_rollback(self): self.run_case("rollback")
     def test_partial_move_rollback(self): self.run_case("movefail")
     def test_power_loss_recovery(self): self.run_case("crash")
+    def test_power_loss_before_replace(self): self.run_case("crash_pre")
     def test_tampered_backup_refuses_recovery(self): self.run_case("tamper")
     def test_backup_retention(self): self.run_case("retain")
     def test_low_space_abort(self): self.run_case("lowspace")

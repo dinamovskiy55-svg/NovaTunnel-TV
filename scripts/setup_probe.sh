@@ -53,7 +53,9 @@ pid_predates_boot() (
   [ "$MT" -gt 0 ] && [ "$BT" -gt 0 ] && [ "$MT" -lt "$BT" ]
 )
 upgrade_recovery_needed() (
-  [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ] || exit 1
+  if [ ! -e "$BASE/.upgrade-transaction" ] && [ ! -L "$BASE/.upgrade-transaction" ]; then
+    [ -f "$RUN/upgrade-managed" ] && [ ! -L "$RUN/upgrade-managed" ] && [ "$(cat "$RUN/upgrade-managed" 2>/dev/null)" = NOVA_JOURNAL_V1 ] || exit 1
+  fi
   [ -d "$RUN" ] || exit 0
   [ -f "$RUN/pid" ] && read -r P < "$RUN/pid" || exit 0
   case "$P" in ''|*[!0-9]*) exit 0;; esac

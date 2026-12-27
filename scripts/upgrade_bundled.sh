@@ -58,6 +58,7 @@ for d in /media/developer/apps/usr/palm/applications/com.novatunnel.tv/backend /
 done
 [ -n "$SRC" ] || die "Bundled modules not found"
 TXN="$BASE/.upgrade-transaction"
+managed_upgrade_lock() { [ -f "$RUN/upgrade-managed" ] && [ ! -L "$RUN/upgrade-managed" ] && [ "$(cat "$RUN/upgrade-managed" 2>/dev/null)" = NOVA_JOURNAL_V1 ]; }
 FILES="xray aether hev catalog-tool controller.sh seed.json"
 W=""; B=""; CHANGED=0; SUCCESS=0; UPDATE_FILES=""
 backup_layout() (
@@ -146,7 +147,7 @@ stale_upgrade_lock() (
   # Only the obsolete update lock files may be removed.
   for F in "$RUN"/* "$RUN"/.[!.]* "$RUN"/..?*; do
     [ -e "$F" ] || [ -L "$F" ] || continue
-    case "${F##*/}" in pid|owner|owner.tmp|state|state.tmp|stop|txn.tmp|backup-pointer.tmp) ;;
+    case "${F##*/}" in pid|owner|owner.tmp|state|state.tmp|stop|txn.tmp|backup-pointer.tmp|upgrade-managed|stage) ;;
       *) exit 1;; esac
     [ -f "$F" ] && [ ! -L "$F" ] || exit 1
   done
@@ -208,8 +209,8 @@ restore_transaction() (
   fi
 )
 offline_routes
-if [ -e "$TXN" ] || [ -L "$TXN" ]; then
-  [ -f "$TXN" ] && [ ! -L "$TXN" ] || die "Unsafe interrupted update marker"
+if [ -e "$TXN" ] || [ -L "$TXN" ] || managed_upgrade_lock; then
+  if [ -e "$TXN" ] || [ -L "$TXN" ]; then [ -f "$TXN" ] && [ ! -L "$TXN" ] || die "Unsafe interrupted update marker"; fi
   recovery_quiet || die "Interrupted update: VPN routes or processes not safely clear; power-cycle TV"
   if [ -d "$RUN" ]; then
     if [ -e "$RUN/.repair" ] || [ -L "$RUN/.repair" ]; then clear_stale_repair || die "Update recovery already in progress"; fi
@@ -219,7 +220,19 @@ if [ -e "$TXN" ] || [ -L "$TXN" ]; then
     (RUN="$RUN/.repair"; write_run_identity) || die "Cannot record repair owner"
     OLD_RUN=$(mktemp -d "$BASE/.abandoned-upgrade.XXXXXX") || die "Cannot prepare stale update lock"
     rmdir "$OLD_RUN" && mv "$RUN" "$OLD_RUN" || die "Cannot retire stale update lock"
-    for f in pid owner owner.tmp state state.tmp stop txn.tmp backup-pointer.tmp; do rm -f "$OLD_RUN/$f"; done
+    # Pre-transaction power loss can leave staged changed binaries. Use only a
+    # recorded app-generated basename and never recurse into unknown folders.
+    if [ ! -e "$TXN" ] && [ -f "$OLD_RUN/stage" ] && [ ! -L "$OLD_RUN/stage" ]; then
+      read -r STAGE_NAME < "$OLD_RUN/stage" || STAGE_NAME=""
+      if printf '%s\n' "$STAGE_NAME" | grep -Eq '^\.upgrade\.[A-Za-z0-9]{6}$'; then
+        STAGE_DIR="$BASE/$STAGE_NAME"
+        if [ -d "$STAGE_DIR" ] && [ ! -L "$STAGE_DIR" ] && [ "$(stat -c '%u:%a' "$STAGE_DIR")" = 0:700 ]; then
+          for f in $FILES backup-path; do rm -f "$STAGE_DIR/$f"; done
+          rmdir "$STAGE_DIR" 2>/dev/null || true
+        fi
+      fi
+    fi
+    for f in pid owner owner.tmp state state.tmp stop txn.tmp backup-pointer.tmp upgrade-managed stage; do rm -f "$OLD_RUN/$f"; done
     rm -f "$OLD_RUN/.repair/pid" "$OLD_RUN/.repair/owner" "$OLD_RUN/.repair/owner.tmp"
     rmdir "$OLD_RUN/.repair" "$OLD_RUN" 2>/dev/null || true
   fi
@@ -234,13 +247,20 @@ cleanup(){
     for f in $FILES backup-path; do rm -f "$W/$f"; done
     rmdir "$W" 2>/dev/null || true
   fi
-  rm -f "$RUN/owner" "$RUN/owner.tmp" "$RUN/pid" "$RUN/state" "$RUN/stop" "$RUN/txn.tmp" "$RUN/backup-pointer.tmp"
-  rmdir "$RUN" || true
+  # Release the lock by one directory rename: never leave a half-deleted
+  # lock if power is interrupted during cleanup.
+  DONE_RUN=$(mktemp -d "$BASE/.finished-upgrade.XXXXXX") || return
+  if rmdir "$DONE_RUN" && mv "$RUN" "$DONE_RUN"; then
+    for f in owner owner.tmp pid state stop txn.tmp backup-pointer.tmp upgrade-managed stage; do rm -f "$DONE_RUN/$f"; done
+    rmdir "$DONE_RUN" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 write_run_identity
 printf '%s\n' UPGRADING > "$RUN/state"
+printf '%s\n' NOVA_JOURNAL_V1 > "$RUN/upgrade-managed"
+sync || die "Cannot persist update lock"
 offline_routes
 if [ -e "$TXN" ]; then recovery_quiet || die "VPN routes or processes remain"; restore_transaction || die "Interrupted update recovery failed; existing backup retained"; fi
 for f in xray aether hev controller.sh catalog-tool; do
@@ -291,6 +311,8 @@ if [ "$FREE" -lt "$NEED" ]; then
 fi
 [ "$FREE" -ge "$NEED" ] || die "Not enough space: available $((FREE/1024)) MiB, need $(((NEED+1023)/1024)) MiB (includes 40 MiB reserve)"
 W=$(mktemp -d "$BASE/.upgrade.XXXXXX") || die "Cannot create staging directory"
+printf '%s\n' "${W##*/}" > "$RUN/stage" || die "Cannot record staging directory"
+sync || die "Cannot persist staging directory"
 for f in $UPDATE_FILES; do
   component "$f"
   cp "$SRC/$NAME" "$W/$f" || die "Copy failed: $f"

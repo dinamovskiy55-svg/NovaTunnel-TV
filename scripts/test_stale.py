@@ -18,6 +18,8 @@ class StaleTest(unittest.TestCase):
             if mode=="upgrade":(run/"state").write_text("UPGRADING\n")
             if mode=="transaction":
                 (run/"state").write_text("UPGRADING\n");(base/".upgrade-transaction").write_text("backup.aaaaaa .upgrade.bbbbbb\n")
+            if mode=="pretransaction":
+                (run/"state").write_text("UPGRADING\n");(run/"upgrade-managed").write_text("NOVA_JOURNAL_V1\n")
             (base/"aether-masque.toml").write_text("identity")
             (base/"personal.json").write_text("personal")
             (base/"countries.json").write_text("catalog")
@@ -69,7 +71,7 @@ ip(){
             if recovered:
                 self.assertEqual(p.stdout.strip(),"POWER_RECOVERED" if action=="status" else "OFF")
                 self.assertEqual((base/"last-state").read_text(),"OFF\n")
-            elif mode=="transaction":
+            elif mode in ("transaction","pretransaction"):
                 self.assertEqual(p.stdout.strip(),"UPGRADE_RECOVERY_REQUIRED")
             elif action=="status" and mode=="normal":
                 self.assertIn("ON_IPV4",p.stdout)
@@ -85,6 +87,7 @@ ip(){
     def test_reused_pid_status_not_on(self):self.run_case("reused","status")
     def test_pid_reuse_same_boot(self):self.run_case("reused_sameboot","status")
     def test_interrupted_transaction_status(self):self.run_case("transaction","status")
+    def test_interrupted_staging_status(self):self.run_case("pretransaction","status")
     def test_dead_session_auto_recovery(self):self.run_case("dead","status")
     def test_auto_recovery_refuses_uncertain(self):
         for mode in ("alive","route","tun","core","controller","ipfail","upgrade"):
