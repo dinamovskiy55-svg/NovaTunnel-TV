@@ -73,7 +73,7 @@ func TestSeparateScanMeasurements(t *testing.T){
  id:=fmt.Sprintf("%064x",1);now:=int64(100000);dir:=t.TempDir();q:=filepath.Join(dir,"quick");s:=filepath.Join(dir,"speed");os.WriteFile(q,[]byte(fmt.Sprintf("%s %d 1 80 3 3\n",id,now)),0600);os.WriteFile(s,[]byte(fmt.Sprintf("%s %d 1234\n",id,now)),0600);if readQuick(q,now)[id].Reachable!=1||readScanSpeed(s,now)[id].Rate!=1234{t.Fatal("measurement missing")};if len(readQuick(q,now+86400))!=0||len(readScanSpeed(s,now+86400))!=0{t.Fatal("expired measurement")}
 }
 
-func TestHealthPages(t *testing.T){for _,x:=range [][4]int{{451,0,0,200},{451,200,200,400},{451,400,400,451},{451,600,0,200},{0,0,0,0}}{a,b:=healthBounds(x[0],x[1]);if a!=x[2]||b!=x[3]{t.Fatal(x,a,b)}}}
+func TestHealthPages(t *testing.T){for _,x:=range [][4]int{{451,0,0,60},{451,60,60,120},{451,420,420,451},{451,600,0,60},{0,0,0,0}}{a,b:=healthBounds(x[0],x[1]);if a!=x[2]||b!=x[3]{t.Fatal(x,a,b)}}}
 
 func TestMixedHealthyRecord(t *testing.T){
  now:=int64(1000000); id:=fmt.Sprintf("%064x",1); path:=filepath.Join(t.TempDir(),"health-v2.tsv")
