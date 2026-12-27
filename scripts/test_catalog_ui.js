@@ -76,4 +76,4 @@ s=scenario('00|0\nUA|5');s.elements.tools.onclick();s.elements.tabAdvanced.oncli
 
 s=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-automation':'{"refresh":true,"economy":true}'});assert.ok(!s.calls.includes('refresh-list'));s.elements.tools.onclick();assert.match(s.elements.economy.textContent,/вкл/);s.elements.economy.onclick();assert.match(s.elements.economy.textContent,/выкл/);s.step();assert.ok(s.calls.includes('refresh-list'));
 
-s=scenario('00|0\nHEALTH|1\nUA|4');s.elements.manage.onclick();s.step();s.elements.filterQuick.onclick();assert.equal(s.elements.healthRows.children.length,1);assert.match(s.elements.healthRows.children[0].children[1].textContent,/80.0 Мбит\/с/);
+s=scenario('00|0\nHEALTH|1\nUA|4');s.elements.manage.onclick();s.step();assert.doesNotMatch(html,/id="(?:scanQuick|scanSpeed|filterQuick)"/);assert.match(s.elements.healthRows.children[0].children[1].textContent,/3\/3/);assert.ok(s.elements.healthRows.children.some(x=>/80.0 Мбит\/с/.test(x.children[1].textContent)));
