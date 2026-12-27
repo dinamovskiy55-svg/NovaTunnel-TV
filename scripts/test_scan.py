@@ -91,8 +91,26 @@ echo OK
         body='LOCAL_ERROR=0; GEO_MISMATCH=1; SAME_IP=0; GOOD_ROUNDS=2; HITS=6; TRIES=6; BEFORE=0; AFTER=0; TIMES="10 10 10 10 10 10"\n'
         self.assertEqual(self.shell(body+"classify_scan() {"+CLASSIFY+'\nclassify_scan\necho "$RESULT"'),"PARTIAL")
 
+    def test_regional_measurement(self):
+        func=SOURCE.split("  region_target() {",1)[1].split("  # Optional independent source.",1)[0]
+        body="region_target() {"+func+"""
+WANT=UA; RATE=0; REGION_MS=0; RATE_SCOPE=NONE
+curl(){ printf '%s\\n' "$PAYLOAD"; return "$MOCK_RC"; }
+PAYLOAD='206 4194304 0.200 1.200'; MOCK_RC=0
+measure_region_speed
+[ "$RATE_SCOPE" = REGIONAL ] && [ "$RATE" = 336 ] && [ "$REGION_MS" = 200 ]
+PAYLOAD='200 4194304 0.200 1.200'
+if measure_region_speed; then exit 7; fi
+WANT=DE
+measure_region_speed
+WANT=ZZ
+if measure_region_speed; then exit 8; fi
+echo OK
+"""
+        self.assertEqual(self.shell(body),"OK")
+
     def test_scan_download_measurement(self):
-        func=SOURCE.split("  measure_scan_speed() {",1)[1].split("  # The same core",1)[0]
+        func=SOURCE.split("  measure_scan_speed() {",1)[1].split("  # Country-aware",1)[0]
         body="measure_scan_speed() {"+func+"""
 curl(){ printf '%s\\n' "$PAYLOAD"; return "$MOCK_RC"; }
 MOCK_RC=0
