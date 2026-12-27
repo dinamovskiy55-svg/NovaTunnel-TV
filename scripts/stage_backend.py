@@ -69,6 +69,12 @@ launch = preflight + "\nprintf '%s\\n' 'INSTALLING CHECK' > \"$RUN/state\"\n"
 launch += "nohup " + shell_command(header + worker) + " </dev/null >/dev/null 2>&1 &\n"
 launch += "printf '%s\\n' 'INSTALLING CHECK'\n"
 probe = pathlib.Path("scripts/setup_probe.sh").read_text()
+# Use exactly the fixed, checksum-pinned shell bodies already generated
+# for emergency Homebrew execution. No script is supplied by the UI.
+service = pathlib.Path("service/com.novatunnel.tv.service")
+for name, shell in (("setup_launch.sh", launch), ("upgrade_fixed.sh", upgrade_command), ("setup_probe.sh", probe)):
+    subprocess.run(["sh", "-n"], input=shell, text=True, check=True)
+    (service / name).write_text(shell)
 commands = {
     "__BUNDLED_UPGRADE_COMMAND__": shell_command(upgrade_command),
     "__BUNDLED_SETUP_COMMAND__": shell_command(launch),
