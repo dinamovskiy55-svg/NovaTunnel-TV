@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.21: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.22: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.21
+  echo 0.9.22
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.21'
+  echo 'BACKEND|0.9.22'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -146,7 +146,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.21\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.22\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -288,6 +288,55 @@ refresh-worker)
   [ ! -f "$RUN/stop" ] || { RESULT=OFF; exit 0; }
   mv "$RUN/countries.new" "$BASE/countries.json" || exit 1
   RESULT=OFF
+  exit 0 ;;
+net-test)
+  # Explicit user-triggered measurements through the verified SOCKS path.
+  # No automatic downloads/uploads and no direct-network fallback.
+  MODE="${2:-}"
+  case "$MODE" in latency|upload) ;; *) echo 'NET_TEST_ERROR: invalid mode'; exit 0;; esac
+  BEFORE=$(/bin/sh "$SELF" status)
+  case "$BEFORE" in ON_IPV4\ *) ;; *) echo 'NET_TEST_ERROR: VPN is not verified'; exit 0;; esac
+  SESSION=$(cat "$RUN/healthy-since" 2>/dev/null) || { echo 'NET_TEST_ERROR: session unavailable'; exit 0; }
+  case "$SESSION" in ''|*[!0-9]*) echo 'NET_TEST_ERROR: session unavailable'; exit 0;; esac
+  SIGNATURE=$(printf '%s\n' "$BEFORE" | cut -d' ' -f3-)
+  test_same_session(){
+    [ ! -f "$RUN/stop" ] && [ "$SESSION" = "$(cat "$RUN/healthy-since" 2>/dev/null)" ] || return 1
+    AFTER=$(/bin/sh "$SELF" status)
+    case "$AFTER" in ON_IPV4\ *) ;; *) return 1;; esac
+    [ "$SIGNATURE" = "$(printf '%s\n' "$AFTER" | cut -d' ' -f3-)" ]
+  }
+  LOCK="$BASE/.speed-lock"
+  mkdir "$LOCK" 2>/dev/null || { echo 'NET_TEST_ERROR: measurement already active'; exit 0; }
+  TMP=""
+  finish_net_test(){
+    trap - EXIT INT TERM HUP
+    if [ -n "$TMP" ]; then rm -f "$TMP/payload"; rmdir "$TMP" 2>/dev/null || true; fi
+    rmdir "$LOCK" 2>/dev/null || true
+  }
+  trap finish_net_test EXIT
+  trap 'exit 1' INT TERM HUP
+  if [ "$MODE" = latency ]; then
+    N=0; VALUES=""
+    while [ "$N" -lt 3 ]; do
+      test_same_session || { echo 'NET_TEST_ERROR: connection changed'; exit 0; }
+      V=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 3 --max-time 4 --max-filesize 1 -o /dev/null -w '%{http_code} %{size_download} %{time_starttransfer}\n' 'https://speed.cloudflare.com/__down?bytes=1' 2>/dev/null) || V=""
+      MS=$(printf '%s\n' "$V" | awk 'NF==3 && $1==200 && $2==1 && $3~/^[0-9]+[.][0-9]+$/ && $3>0 && $3<=4 {printf "%.0f",$3*1000}')
+      case "$MS" in ''|*[!0-9]*) ;; *) VALUES="$VALUES $MS";; esac
+      N=$((N+1))
+    done
+    test_same_session || { echo 'NET_TEST_ERROR: connection changed'; exit 0; }
+    printf '%s\n' "$VALUES" | awk '{n=NF;if(!n){print "NET_TEST_ERROR: no HTTPS response";exit};lo=$1;hi=$1;sum=0;for(i=1;i<=n;i++){v=$i;sum+=v;if(v<lo)lo=v;if(v>hi)hi=v};printf "LATENCY|%d|%d|%d|%d\n",int(sum/n+0.5),lo,hi,n}'
+  else
+    TMP=$(mktemp -d "$LOCK/result.XXXXXX") || { echo 'NET_TEST_ERROR: temporary storage unavailable'; exit 0; }
+    # Synthetic payload only; no user's files or application traffic.
+    dd if=/dev/zero of="$TMP/payload" bs=1000000 count=5 2>/dev/null || { echo 'NET_TEST_ERROR: payload unavailable'; exit 0; }
+    test_same_session || { echo 'NET_TEST_ERROR: connection changed'; exit 0; }
+    V=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 4 --max-time 15 --max-filesize 65536 -H 'Content-Type: application/octet-stream' -H 'Expect:' --data-binary "@$TMP/payload" -o /dev/null -w '%{http_code} %{size_upload} %{time_total}\n' 'https://speed.cloudflare.com/__up?bytes=5000000' 2>/dev/null) || V=""
+    test_same_session || { echo 'NET_TEST_ERROR: connection changed'; exit 0; }
+    RATE=$(printf '%s\n' "$V" | awk 'NF==3 && $1>=200 && $1<300 && $2==5000000 && $3~/^[0-9]+[.][0-9]+$/ && $3>0 {n=int($2*8/$3/100000+0.5);if(n>0&&n<=100000)print n}')
+    [ -n "$RATE" ] || { echo 'NET_TEST_ERROR: upload incomplete or timed out'; exit 0; }
+    printf 'UPLOAD|%s|5\n' "$RATE"
+  fi
   exit 0 ;;
 speed)
   # Explicit bounded parallel transfers; never fall back to a direct connection.
