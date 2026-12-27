@@ -55,13 +55,13 @@ ip(){
             self.assertEqual(p.returncode,0,p.stderr)
             for name,expected in [("aether-masque.toml","identity"),("personal.json","personal"),("countries.json","catalog")]:
                 self.assertEqual((base/name).read_text(),expected)
-            recovered=action=="stop" and mode in ("dead","reused")
+            recovered=mode in ("dead","reused")
             self.assertEqual(run.exists(),not recovered,p.stdout+p.stderr)
             if recovered:
-                self.assertEqual(p.stdout.strip(),"OFF")
+                self.assertEqual(p.stdout.strip(),"POWER_RECOVERED" if action=="status" else "OFF")
                 self.assertEqual((base/"last-state").read_text(),"OFF\n")
-            elif action=="status":
-                self.assertIn("worker stopped",p.stdout)
+            elif action=="status" and mode=="normal":
+                self.assertIn("ON_IPV4",p.stdout)
             elif mode=="normal":
                 self.assertEqual(p.stdout.strip(),"STOP_REQUESTED")
             else:
@@ -72,6 +72,10 @@ ip(){
     def test_dead_legacy_worker(self):self.run_case("dead")
     def test_reused_pid_after_reboot(self):self.run_case("reused")
     def test_reused_pid_status_not_on(self):self.run_case("reused","status")
+    def test_dead_session_auto_recovery(self):self.run_case("dead","status")
+    def test_auto_recovery_refuses_uncertain(self):
+        for mode in ("alive","route","tun","core","controller","ipfail","upgrade"):
+            with self.subTest(mode=mode):self.run_case(mode,"status")
     def test_normal_stop(self):self.run_case("normal")
     def test_refuse_uncertain(self):
         for mode in ("alive","route","tun","core","controller","ipfail","upgrade"):
