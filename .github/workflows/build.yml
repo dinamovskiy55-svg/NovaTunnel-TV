@@ -1,7 +1,7 @@
 name: Build NovaTunnel TV
 on:
   push:
-    branches: [main]
+    branches: [main, v0.9.15-dev]
   workflow_dispatch:
 permissions:
   contents: read
