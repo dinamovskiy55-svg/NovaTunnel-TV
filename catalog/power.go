@@ -60,10 +60,11 @@ func scanPower(r io.Reader) (off,valid bool) {
  return false,valid
 }
 
-func requestPowerStop(run string) error {
+func requestPowerStop(run string) error {return requestPowerStopReason(run,"TV_POWER_OFF")}
+func requestPowerStopReason(run,reason string) error {
  // The supervisor owns this existing runtime directory. Use its normal
  // stop path; do not kill cores, delete routes or recreate a missing directory.
- if err:=os.WriteFile(filepath.Join(run,"power-off"),[]byte("TV_POWER_OFF\n"),0600);err!=nil{return err}
+ if err:=os.WriteFile(filepath.Join(run,"power-off"),[]byte(reason+"\n"),0600);err!=nil{return err}
  f,err:=os.OpenFile(filepath.Join(run,"stop"),os.O_CREATE|os.O_WRONLY,0600)
  if err!=nil{return err}
  return f.Close()
@@ -105,7 +106,7 @@ func watchResume(ctx context.Context,run string,parent int){
   if os.Getppid()!=parent{return}
   cur,ok:=bootElapsed();now:=time.Now()
   if valid&&ok&&resumeGap(prev,cur,now.Sub(last)){
-   _=requestPowerStop(run)
+   _=requestPowerStopReason(run,"TV_RESUME")
    return
   }
   prev,valid,last=cur,ok,now
