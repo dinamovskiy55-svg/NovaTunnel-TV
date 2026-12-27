@@ -1,6 +1,6 @@
 #!/bin/sh
 # This fixed command is embedded in the installed app at build time.
-# Private alpha includes checksum-pinned Xray, Aether and HEV. No network download, system partition writes, or key changes.
+# Public alpha: checksum-pinned Xray, Aether and HEV; no network download, system partition writes, or key changes.
 set -eu
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -27,19 +27,18 @@ for d in /media/developer/apps/usr/palm/applications/com.novatunnel.tv/backend /
 done
 [ -n "$SRC" ] || die "Bundled modules not found"
 mkdir "$RUN" 2>/dev/null || die "Stop VPN and server scan first"
-W=""; B=""; CHANGED=0; SUCCESS=0
+W=""; B=""; CHANGED=0; SUCCESS=0; UPDATE_FILES=""
 cleanup(){
   trap - EXIT INT TERM HUP
   if [ "$CHANGED" = 1 ] && [ "$SUCCESS" = 0 ]; then
     FAILED=0
-    for f in xray aether hev catalog-tool controller.sh; do
-      cp -p "$B/$f" "$W/$f" && mv -f "$W/$f" "$BASE/$f" || FAILED=1
+    for f in $UPDATE_FILES; do
+      if [ "$f" = seed.json ] && [ ! -f "$B/$f" ]; then
+        rm -f "$BASE/$f" || FAILED=1
+      else
+        rm -f "$W/$f" && ln "$B/$f" "$W/$f" && mv -f "$W/$f" "$BASE/$f" || FAILED=1
+      fi
     done
-    if [ -f "$B/seed.json" ]; then
-      cp -p "$B/seed.json" "$W/seed.json" && mv -f "$W/seed.json" "$BASE/seed.json" || FAILED=1
-    else
-      rm -f "$BASE/seed.json" || FAILED=1
-    fi
     [ "$FAILED" = 0 ] || printf 'ERROR: rollback incomplete; inspect backup %s\n' "$B"
   fi
   if [ -n "$W" ]; then rm -f "$W/controller.sh" "$W/catalog-tool" "$W/xray" "$W/aether" "$W/hev" "$W/seed.json" "$W/backup-path"; rmdir "$W" || true; fi
@@ -59,56 +58,74 @@ FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
 case "$FREE" in ''|*[!0-9]*) die "Cannot determine free space";; esac
 # Account for all staged and backed-up files, rounded to allocation units.
 file_kib(){ BYTES=$(wc -c < "$1") || return 1; printf '%s\n' "$((((BYTES+4095)/4096)*4))"; }
+# Verify the package even if the corresponding installed file is unchanged.
+# Only stage changed binaries. Backup hard links stay on the same filesystem;
+# all replacements use rename, never overwrite a shared inode in place.
+component(){
+  case "$1" in
+    controller.sh) NAME=controller.sh; SUM='@CONTROLLER_SHA@';;
+    catalog-tool) NAME="$HELPER"; SUM="$HELPER_SHA";;
+    xray) NAME="$XRAY"; SUM="$XRAY_SHA";;
+    aether) NAME="aether-$ARCH"; SUM="$AETHER_SHA";;
+    hev) NAME="hev-$ARCH"; SUM="$HEV_SHA";;
+    seed.json) NAME=seed.json; SUM='@SEED_SHA@';;
+  esac
+}
+matches(){ [ -f "$1" ] && [ ! -L "$1" ] && printf '%s  %s\n' "$2" "$1" | sha256sum -c - >/dev/null 2>&1; }
 NEED=40960
-for f in "$SRC/$XRAY" "$SRC/$HELPER" "$SRC/controller.sh" "$BASE/xray" "$BASE/catalog-tool" "$BASE/controller.sh" "$SRC/aether-$ARCH" "$SRC/hev-$ARCH" "$BASE/aether" "$BASE/hev" "$SRC/seed.json"; do
-  K=$(file_kib "$f") || die "Cannot size upgrade component"
-  NEED=$((NEED+K))
-done
-for f in countries.json personal.json seed.json; do
-  if [ -f "$BASE/$f" ]; then
-    [ ! -L "$BASE/$f" ] || die "Unsafe catalog file"
-    K=$(file_kib "$BASE/$f") || die "Cannot size catalog"
+for f in xray aether hev catalog-tool controller.sh seed.json; do
+  component "$f"
+  matches "$SRC/$NAME" "$SUM" || die "Bundled checksum mismatch: $f"
+  if ! matches "$BASE/$f" "$SUM"; then
+    UPDATE_FILES="$UPDATE_FILES $f"
+    K=$(file_kib "$SRC/$NAME") || die "Cannot size upgrade component"
     NEED=$((NEED+K))
   fi
 done
-[ "$FREE" -ge "$NEED" ] || die "Not enough space for upgrade and rollback"
-W=$(mktemp -d "$BASE/.upgrade.XXXXXX")
-for f in controller.sh catalog-tool; do
-  name="$f"; [ "$f" != catalog-tool ] || name="$HELPER"
-  cp "$SRC/$name" "$W/$f" || die "Copy failed"; chmod 700 "$W/$f"; done
-(cd "$W" && printf '%s  controller.sh\n%s  catalog-tool\n' '@CONTROLLER_SHA@' "$HELPER_SHA" | sha256sum -c - >/dev/null) || die "Bundled checksum mismatch"
-cp "$SRC/$XRAY" "$W/xray" || die "Xray copy failed"; chmod 700 "$W/xray"
-(cd "$W" && printf '%s  xray\n' "$XRAY_SHA" | sha256sum -c - >/dev/null) || die "Xray checksum mismatch"
-for f in aether hev; do
-  cp "$SRC/$f-$ARCH" "$W/$f" || die "Core copy failed"
-  chmod 700 "$W/$f"
+# No catalog or identity is modified; keep independent catalog snapshots.
+for f in countries.json personal.json seed.json; do
+  if [ -f "$BASE/$f" ]; then
+    [ ! -L "$BASE/$f" ] || die "Unsafe catalog file"
+    if [ "$f" != seed.json ]; then
+      K=$(file_kib "$BASE/$f") || die "Cannot size catalog"
+      NEED=$((NEED+K))
+    fi
+  fi
 done
-(cd "$W" && printf '%s  aether\n%s  hev\n' "$AETHER_SHA" "$HEV_SHA" | sha256sum -c - >/dev/null) || die "Aether/HEV checksum mismatch"
-"$W/aether" --version >/dev/null 2>&1 || die "Aether incompatible"
-"$W/xray" version | grep -q 'Xray 26\.12\.22' || die "Xray incompatible"
-cp "$SRC/seed.json" "$W/seed.json" || die "Bundled seed copy failed"
-(cd "$W" && printf '%s  seed.json\n' '@SEED_SHA@' | sha256sum -c - >/dev/null) || die "Bundled seed checksum mismatch"
-"$W/catalog-tool" list "$W/seed.json" >/dev/null || die "Bundled seed invalid"
-sh -n "$W/controller.sh" || die "Controller syntax failed"
-if [ -s "$BASE/countries.json" ]; then "$W/catalog-tool" list "$BASE/countries.json" >/dev/null || die "Catalog compatibility failed"; fi
-if [ -s "$BASE/personal.json" ]; then "$W/catalog-tool" personal-count "$BASE/personal.json" >/dev/null || die "Personal catalog compatibility failed"; fi
-B=$(mktemp -d "$BASE/backup.XXXXXX")
-cp -p "$BASE/controller.sh" "$B/controller.sh"
-cp -p "$BASE/catalog-tool" "$B/catalog-tool"
-cp -p "$BASE/xray" "$B/xray"
-cp -p "$BASE/aether" "$B/aether"
-cp -p "$BASE/hev" "$B/hev"
-for f in countries.json personal.json seed.json; do if [ -f "$BASE/$f" ]; then cp -p "$BASE/$f" "$B/$f"; fi; done
-printf '%s\n' "$B" > "$W/backup-path"
+[ "$FREE" -ge "$NEED" ] || die "Not enough space: available $((FREE/1024)) MiB, need $(((NEED+1023)/1024)) MiB (includes 40 MiB reserve)"
+W=$(mktemp -d "$BASE/.upgrade.XXXXXX") || die "Cannot create staging directory"
+for f in $UPDATE_FILES; do
+  component "$f"
+  cp "$SRC/$NAME" "$W/$f" || die "Copy failed: $f"
+  chmod 700 "$W/$f" || die "Permission change failed: $f"
+  matches "$W/$f" "$SUM" || die "Staged checksum mismatch: $f"
+done
+chosen(){ if [ -f "$W/$1" ]; then printf '%s\n' "$W/$1"; else printf '%s\n' "$BASE/$1"; fi; }
+CHECK_AETHER=$(chosen aether); CHECK_XRAY=$(chosen xray); CHECK_HELPER=$(chosen catalog-tool)
+"$CHECK_AETHER" --version >/dev/null 2>&1 || die "Aether incompatible"
+"$CHECK_XRAY" version | grep -q 'Xray 26\.12\.22' || die "Xray incompatible"
+"$CHECK_HELPER" list "$(chosen seed.json)" >/dev/null || die "Bundled seed invalid"
+sh -n "$(chosen controller.sh)" || die "Controller syntax failed"
+if [ -s "$BASE/countries.json" ]; then "$CHECK_HELPER" list "$BASE/countries.json" >/dev/null || die "Catalog compatibility failed"; fi
+if [ -s "$BASE/personal.json" ]; then "$CHECK_HELPER" personal-count "$BASE/personal.json" >/dev/null || die "Personal catalog compatibility failed"; fi
+if [ -z "$UPDATE_FILES" ]; then
+  [ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.5' ] || die "Version check failed"
+  SUCCESS=1; printf '%s\n' UPGRADE_OK; exit 0
+fi
+B=$(mktemp -d "$BASE/backup.XXXXXX") || die "Cannot create backup directory"
+for f in xray aether hev catalog-tool controller.sh seed.json; do
+  if [ -f "$BASE/$f" ]; then ln "$BASE/$f" "$B/$f" || die "Cannot preserve backup: $f"; fi
+done
+for f in countries.json personal.json; do
+  if [ -f "$BASE/$f" ]; then cp -p "$BASE/$f" "$B/$f" || die "Cannot preserve catalog backup: $f"; fi
+done
+printf '%s\n' "$B" > "$W/backup-path" || die "Cannot save backup pointer"
 [ ! -e "$RUN/stop" ] || die "Update cancelled"
 CHANGED=1
-mv "$W/xray" "$BASE/xray"
-mv "$W/aether" "$BASE/aether"
-mv "$W/hev" "$BASE/hev"
-mv "$W/catalog-tool" "$BASE/catalog-tool"
-mv "$W/seed.json" "$BASE/seed.json"
-mv "$W/controller.sh" "$BASE/controller.sh"
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.4' ] || die "Version check failed"
+for f in $UPDATE_FILES; do
+  mv "$W/$f" "$BASE/$f" || die "Cannot install component: $f"
+done
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.5' ] || die "Version check failed"
 mv "$W/backup-path" "$BASE/private-alpha-backup"
 SUCCESS=1
 printf '%s\n' 'UPGRADE_OK'

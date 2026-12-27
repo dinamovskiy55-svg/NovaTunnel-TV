@@ -1,4 +1,4 @@
-# NovaTunnel TV 0.9.4 — public alpha
+# NovaTunnel TV 0.9.5 — public alpha
 
 Experimental VPN client for already rooted LG webOS TVs with a working Homebrew root service and TUN. Based on 0.9.1 plus public LAN/Wi-Fi route fixes. No user WARP identity or personal subscription is included.
 
@@ -15,3 +15,5 @@ https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/ap
 Wi-Fi and ARMv7 are experimental; no guarantee of compatibility with all webOS firmware. Single unambiguous IPv4 gateway required. No kill switch, DNS/IPv6 enforcement, split tunneling or seamless roaming. Direct traffic may occur during reconnection. Public relays are untrusted. Stop can release an abandoned legacy session after confirming that no tunnel, routes or associated processes remain. This can unlock component upgrades without SSH after reboot. If routes or processes remain, recovery refuses to modify them. Real-TV validation remains necessary.
 
 Read INSTALL-RU.md or INSTALL-EN.md. Do not use the legacy SSH backend installer. Existing identities are preserved on normal upgrades. Third-party notices and corresponding source links are in licenses-tv and the IPK backend.
+
+0.9.5: explicit modal offsets for legacy webOS; component upgrade stages only changed checksum-pinned files, preserves old binaries with hard links on the same filesystem and keeps independent catalog snapshots. Upgrade errors report the specific failure without dumping shell source. Hardware compatibility still requires testing.

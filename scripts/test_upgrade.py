@@ -18,7 +18,7 @@ class UpgradeTest(unittest.TestCase):
             base.mkdir(mode=0o700)
             src.mkdir()
             old = b"#!/bin/sh\nprintf '%s\\n' 0.8.0\n"
-            new = b"#!/bin/sh\nprintf '%s\\n' 0.9.4\n"
+            new = b"#!/bin/sh\nprintf '%s\\n' 0.9.5\n"
             helper = b"#!/bin/sh\nexit 0\n"
             xray = b"#!/bin/sh\nprintf '%s\\n' 'Xray 26.12.22'\n"
             for name in ("controller.sh", "catalog-tool", "xray", "aether", "hev"):
@@ -48,6 +48,10 @@ class UpgradeTest(unittest.TestCase):
             for core in ("aether","hev"):
                 for cpu in ("arm64","armv7"):
                     shell=shell.replace("@"+core.upper()+"_"+cpu.upper()+"_SHA@",hashlib.sha256((src/(core+"-"+cpu)).read_bytes()).hexdigest())
+            if mode=="incremental":
+                for name, source in (("xray","xray-arm64"),("aether","aether-arm64"),("hev","hev-arm64")):
+                    (base/name).write_bytes((src/source).read_bytes())
+                unchanged = {name:(base/name).stat().st_ino for name in ("xray","aether","hev")}
             if mode=="corecorrupt":
                 (src/"aether-arm64").write_bytes(b"corrupt")
             if mode=="corrupt":
@@ -65,22 +69,26 @@ ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
                 mocks=mocks.replace("return 0; }","echo '0.0.0.0/1 dev novatvtest'; return 0; }")
             shell=shell.replace("export PATH","export PATH\n"+mocks)
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=10)
-            self.assertEqual(p.returncode==0,mode=="ok",p.stdout+p.stderr)
-            self.assertEqual((base/"controller.sh").read_bytes(),new if mode=="ok" else old)
-            self.assertEqual((base/"catalog-tool").read_bytes(),helper if mode=="ok" else old)
-            self.assertEqual((base/"xray").read_bytes(),xray if mode=="ok" else old)
-            self.assertEqual((base/"aether").read_bytes(),aether if mode=="ok" else old)
-            self.assertEqual((base/"hev").read_bytes(),hev if mode=="ok" else old)
+            self.assertEqual(p.returncode==0,mode in ("ok","incremental"),p.stdout+p.stderr)
+            self.assertEqual((base/"controller.sh").read_bytes(),new if mode in ("ok","incremental") else old)
+            self.assertEqual((base/"catalog-tool").read_bytes(),helper if mode in ("ok","incremental") else old)
+            self.assertEqual((base/"xray").read_bytes(),xray if mode in ("ok","incremental") else old)
+            self.assertEqual((base/"aether").read_bytes(),aether if mode in ("ok","incremental") else old)
+            self.assertEqual((base/"hev").read_bytes(),hev if mode in ("ok","incremental") else old)
             self.assertEqual((base/"aether-masque.toml").read_text(),"private identity")
             self.assertEqual((base/"countries.json").read_text(),"existing catalog")
             self.assertEqual((base/"personal.json").read_text(),"existing private catalog")
             self.assertEqual((base/"dns-mode").read_text(),"OFF")
-            self.assertEqual((base/"seed.json").read_text(),"new seed" if mode=="ok" else "old seed")
-            if mode=="ok":
+            self.assertEqual((base/"seed.json").read_text(),"new seed" if mode in ("ok","incremental") else "old seed")
+            if mode in ("ok","incremental"):
                 backup=pathlib.Path((base/"private-alpha-backup").read_text().strip())
                 self.assertEqual((backup/"controller.sh").read_bytes(),old)
-                self.assertEqual((backup/"aether").read_bytes(),old)
-                self.assertEqual((backup/"hev").read_bytes(),old)
+                self.assertEqual((backup/"aether").read_bytes(),aether if mode=="incremental" else old)
+                self.assertEqual((backup/"hev").read_bytes(),hev if mode=="incremental" else old)
+                if mode=="incremental":
+                    for name, ino in unchanged.items():
+                        self.assertEqual((base/name).stat().st_ino,ino)
+                        self.assertEqual((backup/name).stat().st_ino,ino)
                 self.assertEqual((backup/"personal.json").read_text(),"existing private catalog")
                 self.assertEqual((backup/"seed.json").read_text(),"old seed")
             if mode=="rollback":
@@ -89,6 +97,7 @@ ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
                 self.assertEqual((backups[0]/"controller.sh").read_bytes(),old)
             self.assertEqual((base/"run").exists(),mode=="busy")
     def test_success(self): self.run_case("ok")
+    def test_incremental(self): self.run_case("incremental")
     def test_armv7(self): self.run_case("ok","armv7l")
     def test_integrity(self): self.run_case("corrupt")
     def test_core_integrity(self): self.run_case("corecorrupt")

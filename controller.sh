@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.4: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.5: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -49,11 +49,11 @@ local_link_state() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.4
+  echo 0.9.5
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.4'
+  echo 'BACKEND|0.9.5'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -85,7 +85,7 @@ personal-import|personal-clear)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.4\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.5\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo

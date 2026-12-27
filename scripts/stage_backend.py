@@ -54,6 +54,12 @@ def shell_command(shell, arg=""):
     return "/bin/sh -c " + shlex.quote(shell) + (" sh " + shlex.quote(arg) if arg else "")
 
 upgrade = pinned_script("scripts/upgrade_bundled.sh")
+# Homebrew's exec service reports nonzero exit as a generic command failure
+# (often echoing the whole embedded script). Return a bounded status instead.
+upgrade_command = "RESULT=$(" + shell_command(upgrade) + " 2>&1); RC=$?\n"
+upgrade_command += "if [ \"$RC\" = 0 ] && [ \"$RESULT\" = UPGRADE_OK ]; then printf '%s\\n' UPGRADE_OK; else\n"
+upgrade_command += "ERR=$(printf '%s\\n' \"$RESULT\" | grep '^ERROR: ' | tail -n 1 | head -c 240)\n"
+upgrade_command += "printf '%s\\n' \"${ERR:-ERROR: upgrade failed (exit $RC)}\"; fi\n"
 setup = pinned_script("scripts/setup_bundled.sh")
 preflight, worker = setup.split("# DETACHED WORKER\n", 1)
 header = preflight.split("# PREFLIGHT\n", 1)[0]
@@ -64,7 +70,7 @@ launch += "nohup " + shell_command(header + worker) + " </dev/null >/dev/null 2>
 launch += "printf '%s\\n' 'INSTALLING CHECK'\n"
 probe = pathlib.Path("scripts/setup_probe.sh").read_text()
 commands = {
-    "__BUNDLED_UPGRADE_COMMAND__": shell_command(upgrade),
+    "__BUNDLED_UPGRADE_COMMAND__": shell_command(upgrade_command),
     "__BUNDLED_SETUP_COMMAND__": shell_command(launch),
     "__CATALOG_COMMAND__": shell_command(probe, "catalog"),
     "__STATUS_COMMAND__": shell_command(probe, "status"),
