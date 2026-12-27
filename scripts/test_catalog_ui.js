@@ -5,8 +5,8 @@ const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
 function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
  const elements={},calls=[],queue=[];let tick,keyHandler,phase=status,listing=initial;
- function element(){return {disabled:false,hidden:true,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
- const doc={body:{className:''},activeElement:null,getElementById(id){return elements[id]||(elements[id]=element())},addEventListener(name,fn){if(name==='keydown')keyHandler=fn},createElement:element};
+ function element(){return {disabled:false,hidden:false,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
+ const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);

@@ -10,6 +10,6 @@ If a worker crashes, press Stop. If processes or routes remain, power-cycle the 
 
 No kill switch, DNS/IPv6 enforcement or app exclusions. Direct traffic may occur when reconnecting. Public relays are untrusted. Hardware testing is still needed for Wi-Fi and older firmware.
 
-0.9.6: legacy webOS dialog positioning, checksum-verified incremental updates, compact upgrade errors. Existing WARP identity and catalogs are retained.
+0.9.5: legacy webOS dialog positioning, checksum-verified incremental updates, compact upgrade errors. Existing WARP identity and catalogs are retained.
 
 0.9.6: explicit buttons/pointer choice on every fresh launch; switch in the header or Connection settings. Backend 0.9.5 remains compatible; no repeated component update is needed.

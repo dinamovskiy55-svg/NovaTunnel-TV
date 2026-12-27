@@ -62,7 +62,7 @@ function pickControl(mode){
  $('controlMode').textContent=mode==='pointer'?'Управление: мышь':'Управление: кнопки';
  $('changeControl').textContent=mode==='pointer'?'Управление: мышь / Magic Remote':'Управление: кнопки пульта';
  controlPanel.hidden=true;mainScreen.hidden=false;
- if(!started){started=true;call('catalog');}
+ if(!started){started=true;focusRemote($('controlMode'));call('catalog');}
  else if(modeFromSettings){focusRemote($('changeControl'));}
  else {focusRemote($('controlMode'));}
 }
