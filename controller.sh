@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.12: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.13: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,19 +66,56 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.12
+  echo 0.9.13
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.12'
+  echo 'BACKEND|0.9.13'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
   echo 'SUBSCRIPTIONS|1'
+  echo 'DISCOVERY|1'
+  if [ -s "$BASE/personal.json" ]; then "$BASE/catalog-tool" personal-status "$BASE/personal.json" "$BASE/health-v2.tsv"; fi
   if [ -s "$BASE/personal.json" ]; then "$BASE/catalog-tool" personal-count "$BASE/personal.json"; else echo 'PRIVATE|0'; fi
   echo 'DNS|OFF'
   if [ "$PUBLIC" = "$BASE/seed.json" ]; then echo "SEED|1"; fi
   if [ -s "$PUBLIC" ]; then "$BASE/catalog-tool" list "$PUBLIC"; fi
+  exit 0 ;;
+discover-search|discover-list|discover-add)
+  # Only the explicit, fixed public HTTPS source; never scan arbitrary hosts.
+  # A separate cache cannot overwrite the main or personal catalog.
+  if [ "$1" = discover-list ]; then
+    [ "$#" = 2 ] || { echo 'DISCOVERY|FAILED'; exit 0; }
+    case "$2" in ''|*[!0-9]*) echo 'DISCOVERY|FAILED'; exit 0;; esac
+    [ "$2" -le 384 ] && [ -s "$BASE/discovery.json" ] || { echo 'DISCOVERY|EMPTY'; exit 0; }
+    "$BASE/catalog-tool" discovery-list "$BASE/discovery.json" "$BASE/personal.json" "$BASE/health-v2.tsv" "$2" || echo 'DISCOVERY|FAILED'
+    exit 0
+  fi
+  mkdir "$RUN" 2>/dev/null || { echo 'DISCOVERY|BUSY'; exit 0; }
+  printf '%s\n' "$$" > "$RUN/pid"
+  say DISCOVERING
+  finish_discovery(){ rm -f "$RUN/discovery.txt" "$RUN/discovery.new" "$RUN/personal.new" "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop"; rmdir "$RUN" || true; }
+  trap finish_discovery EXIT
+  trap 'exit 1' INT TERM HUP
+  FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
+  case "$FREE" in ''|*[!0-9]*) echo 'DISCOVERY|FAILED'; exit 0;; esac
+  [ "$FREE" -ge 38912 ] || { echo 'DISCOVERY|FAILED'; exit 0; }
+  if [ "$1" = discover-add ]; then
+    [ "$#" = 2 ] && [ -s "$BASE/discovery.json" ] || { echo 'DISCOVERY|FAILED'; exit 0; }
+    "$BASE/catalog-tool" discovery-add "$BASE/discovery.json" "$BASE/personal.json" "$RUN/personal.new" "$2" || { echo 'DISCOVERY|FAILED'; exit 0; }
+    [ ! -f "$RUN/stop" ] && mv "$RUN/personal.new" "$BASE/personal.json" || { echo 'DISCOVERY|FAILED'; exit 0; }
+    echo 'DISCOVERY|ADDED'; exit 0
+  fi
+  [ "$#" = 1 ] || { echo 'DISCOVERY|FAILED'; exit 0; }
+  if curl -q -4fsSL --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time 12 --max-filesize 2097152 'https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/discovery.txt' -o "$RUN/discovery.txt" &&
+     "$BASE/catalog-tool" import "$RUN/discovery.txt" "$RUN/discovery.new" 2097152 >/dev/null &&
+     [ ! -f "$RUN/stop" ] && mv "$RUN/discovery.new" "$BASE/discovery.json"; then
+    echo 'DISCOVERY|OK'
+  else
+    echo 'DISCOVERY|CACHED'
+  fi
+  if [ -s "$BASE/discovery.json" ]; then "$BASE/catalog-tool" discovery-list "$BASE/discovery.json" "$BASE/personal.json" "$BASE/health-v2.tsv" 0 || echo 'DISCOVERY|FAILED'; else echo 'DISCOVERY|EMPTY'; fi
   exit 0 ;;
 personal-import|personal-clear)
   # Local, explicit action only; no URL fetch, no command interpolation.
@@ -102,7 +139,7 @@ personal-import|personal-clear)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.12\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.13\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -141,9 +178,9 @@ health)
 scan)
   SLOT="${2:-}"
   SCAN_MODE="${3:-mixed}"
-  case "$SCAN_MODE" in mixed|quick|speed|full) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
-  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && [ "$SLOT" != ZZ ] || { echo "ERROR: choose country"; exit 0; }
-  [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }
+  case "$SCAN_MODE" in mixed|quick|speed|full|personal) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
+  if [ "$SLOT" = ZZ ]; then [ "$SCAN_MODE" = personal ] && [ -s "$BASE/personal.json" ] || { echo "ERROR: personal catalog missing"; exit 0; }; else [ "$SCAN_MODE" != personal ] && [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
   say "SCANNING $SLOT 0 0"
   nohup /bin/sh "$SELF" scan-worker "$SLOT" "$SCAN_MODE" </dev/null > "$RUN/worker.log" 2>&1 &
@@ -156,8 +193,9 @@ scan-worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${2:-}"
   SCAN_MODE="${3:-mixed}"
-  case "$SCAN_MODE" in mixed|quick|speed|full) ;; *) exit 1;; esac
-  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && [ "$SLOT" != ZZ ] || exit 1
+  case "$SCAN_MODE" in mixed|quick|speed|full|personal) ;; *) exit 1;; esac
+  valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || exit 1
+  if [ "$SLOT" = ZZ ]; then [ "$SCAN_MODE" = personal ] || exit 1; else [ "$SCAN_MODE" != personal ] || exit 1; fi
   printf '%s\n' "$$" > "$RUN/pid" ;;
 subscription-request)
   [ "$#" = 2 ] || { echo 'SUB|INVALID'; exit 0; }
@@ -628,7 +666,8 @@ if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit
 # Mixed scan: one core for a healthy server, retry only ambiguous results.
 if [ "$1" = scan-worker ]; then
   [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
-  TOTAL=$("$BASE/catalog-tool" scan-plan "$PUBLIC" "$SLOT" "$BASE/health-v2.tsv" "$RUN/scan-plan") || die "no servers to scan"
+  SCAN_LIST="$PUBLIC"; [ "$SLOT" != ZZ ] || SCAN_LIST="$BASE/personal.json"
+  TOTAL=$("$BASE/catalog-tool" scan-plan "$SCAN_LIST" "$SLOT" "$BASE/health-v2.tsv" "$RUN/scan-plan") || die "no servers to scan"
   case "$TOTAL" in ''|*[!0-9]*) die "invalid scan count";; esac
   [ "$TOTAL" -ge 1 ] && [ "$TOTAL" -le 20000 ] || die "invalid scan count"
   DONE=0
@@ -753,7 +792,7 @@ if [ "$1" = scan-worker ]; then
       check_stop
       TRIES=$((TRIES+1))
       if mozilla_probe 18792; then add_hit; ROUND_WEB=1; fi
-      if [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
+      if [ "$SCAN_MODE" != personal ] && [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
         check_stop
         SPEED_TRIED=1
         RATE=0
@@ -787,7 +826,7 @@ if [ "$1" = scan-worker ]; then
   while [ "$DONE" -lt "$TOTAL" ]; do
     check_stop
     rm -f "$RUN"/candidate-*.json "$RUN"/candidate-*.meta
-    PAGE=$("$BASE/catalog-tool" scan-page "$PUBLIC" "$SLOT" "$BASE/health-v2.tsv" "$RUN" "$DONE") || die "cannot prepare scan page"
+    PAGE=$("$BASE/catalog-tool" scan-page "$SCAN_LIST" "$SLOT" "$BASE/health-v2.tsv" "$RUN" "$DONE") || die "cannot prepare scan page"
     case "$PAGE" in ''|*[!0-9]*) die "invalid scan page";; esac
     [ "$PAGE" -ge 1 ] && [ "$PAGE" -le 20 ] && [ "$PAGE" -le "$((TOTAL-DONE))" ] || die "invalid scan page"
     EXPECT=$((DONE+PAGE))
@@ -795,7 +834,7 @@ if [ "$1" = scan-worker ]; then
     check_stop
     [ -s "$C" ] || die "missing scan candidate"
     read -r WANT ID < "${C%.json}.meta" || die "invalid candidate"
-    [ "$WANT" = "$SLOT" ] || die "invalid candidate country"
+    valid_slot "$WANT" && [ "$WANT" != 00 ] && [ "$WANT" != AA ] && [ "$WANT" != ZZ ] && { [ "$SLOT" = ZZ ] || [ "$WANT" = "$SLOT" ]; } || die "invalid candidate country"
     printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
     BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; GEO_MISMATCH=0; TIMES=""
     RATE=0; SPEED_TRIED=0
@@ -829,7 +868,7 @@ if [ "$1" = scan-worker ]; then
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
     cap_logs
     printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
-    printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"
+    if [ "$SCAN_MODE" != personal ]; then printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"; fi
     cap_scan_logs
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"

@@ -25,3 +25,5 @@ No kill switch, DNS/IPv6 enforcement or app exclusions. Direct traffic may occur
 0.9.11: automatically stop VPN on explicit TV shutdown/standby events, close NovaTunnel after successful route cleanup. Ordinary background playback and panel-only blanking do not stop VPN. Power event support varies, fast suspend may defer cleanup until wake. Update components to 0.9.11 while disconnected.
 
 0.9.12: choose a country and connect. Bounded automatic candidate selection and same-country recovery; no automatic different-country or WARP-only fallback. Optional manual list in diagnostics. Update backend to 0.9.12 while disconnected.
+
+0.9.13: personal server manager, separate scheduled public discovery feed, append selected entries, last check status, sequential personal startup check when offline without speed tests; connect has priority. No automatic deletion. Update backend to 0.9.13 while disconnected.

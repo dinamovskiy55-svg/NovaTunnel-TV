@@ -29,3 +29,19 @@ with tempfile.TemporaryDirectory() as work:
     assert seed and len(data)<=2*1024*1024
     (dist/"seed.json").write_bytes(data)
     print("Bundled public seed:",len(seed),"profiles,",len(counts),"countries; source SHA256",hashlib.sha256(raw.read_bytes()).hexdigest())
+
+    # Separate discovery feed: supplemental sources are optional, primary
+    # source is already validated above. No third-party JSON is trusted.
+    sources = []
+    for i, url in enumerate((
+        "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt",
+        "https://raw.githubusercontent.com/Mahdi0024/ProxyCollector/master/sub/proxies.txt",
+    )):
+        target = work / ("extra-" + str(i))
+        try:
+            subprocess.run(["curl","-4fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","5","--max-time","20","--max-filesize","4194304",url,"-o",str(target)],check=True)
+            sources.append(str(target))
+        except subprocess.CalledProcessError:
+            print("Optional discovery source unavailable:", i)
+    subprocess.run([str(dist/"catalog-tool-host"),"discovery-feed",str(dist/"discovery.txt"),*sources,str(raw)],check=True)
+    print("Validated discovery feed:",(dist/"discovery.txt").stat().st_size,"bytes")

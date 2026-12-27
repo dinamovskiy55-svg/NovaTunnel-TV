@@ -1,6 +1,6 @@
 // NovaTunnel TV country catalog. Standard library only, no network or shell execution.
 package main
-import("encoding/json";"encoding/hex";"encoding/base64";"net/url";"net";"os";"fmt";"strings";"regexp";"sort";"crypto/sha256";"path/filepath";"bufio";"strconv";"io")
+import("encoding/json";"encoding/hex";"encoding/base64";"net/url";"net";"os";"fmt";"strings";"regexp";"sort";"crypto/sha256";"path/filepath";"bufio";"strconv";"io";"time")
 type M=map[string]any
 type Profile struct { Country string; ID string; Out M }
 var uuid=regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -176,6 +176,14 @@ func main(){
  if len(a)<3{fail()}
  if a[1]=="power-watch"{if len(a)!=3{fail()};powerWatch(a[2]);return}
  switch a[1]{
+ case "discovery-feed":
+ if len(a)<4||len(a)>6{fail()};if !makeDiscoveryFeed(a[2],a[3:]){fail()}
+ case "discovery-list":
+ if len(a)!=6{fail()};offset,e:=strconv.Atoi(a[5]);if e!=nil||offset<0||offset>384{fail()};if !listDiscovery(a[2],a[3],a[4],offset){fail()}
+ case "discovery-add":
+ if len(a)!=6||!addDiscovered(a[2],a[3],a[4],a[5]){fail()}
+ case "personal-status":
+ if len(a)!=4{fail()};p,ok:=savedProfiles(a[2]);if !ok{fail()};h:=readHealth(a[3]);now:=timeNow();for _,x:=range p{printDiscoveryRow("PERSONALROW",x,h,now)}
  case "personal-import":
  if len(a)!=4{fail()};p,ok:=personalProfiles(a[2]);if !ok{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>256*1024{fail()};write(a[3],b)
  case "subscription-url":
@@ -215,4 +223,58 @@ func pickManual(p []Profile,country,prefix string)(Profile,bool){
  if country=="AA"||country=="00"||!cc.MatchString(country)||len(prefix)!=10||!shortID.MatchString(prefix){return found,false}
  for _,x:=range p{if (x.Country==country||country=="ZZ")&&hexID.MatchString(x.ID)&&strings.HasPrefix(x.ID,prefix){found=x;n++}}
  return found,n==1
+}
+
+
+// Discovery accepts only the existing strict link parser, never arbitrary remote
+// Xray JSON. The published feed contains only public links and no private pool.
+func timeNow() int64 {return time.Now().Unix()}
+func makeDiscoveryFeed(output string,inputs []string)bool{
+ seen:=map[string]bool{};lines:=[]string{}
+ for _,path:=range inputs{
+  raw,e:=readCapped(path,16*1024*1024);if e!=nil{continue}
+  s:=strings.TrimSpace(string(raw))
+  if !strings.Contains(s,"://"){
+   compact:=strings.Join(strings.Fields(s),"");var decoded []byte
+   for _,enc:=range []*base64.Encoding{base64.StdEncoding,base64.RawStdEncoding,base64.URLEncoding,base64.RawURLEncoding}{if b,e:=enc.DecodeString(compact);e==nil{decoded=b;break}}
+   if len(decoded)==0||len(decoded)>16*1024*1024{continue};s=string(decoded)
+  }
+  counts:=map[string]int{};n:=0
+  for _,line:=range strings.Split(s,"\n"){
+   line=strings.TrimSpace(line);if len(line)>16384{continue}
+   x,ok:=parse(line);if !ok||allowed(x.Country,"00","AA","ZZ")||seen[x.ID]||counts[x.Country]>=8{continue}
+   lines=append(lines,line);seen[x.ID]=true;counts[x.Country]++;n++
+   if n>=128||len(lines)>=384{break}
+  }
+ }
+ if len(lines)==0{return false}
+ b:=[]byte(strings.Join(lines,"\n")+"\n");if len(b)>2*1024*1024{return false};write(output,b);return true
+}
+func printDiscoveryRow(prefix string,x Profile,h map[string]Health,now int64){
+ if !hexID.MatchString(x.ID)||!cc.MatchString(x.Country)||allowed(x.Country,"00","AA","ZZ"){return}
+ proto,_:=x.Out["protocol"].(string);if !allowed(proto,"vless","vmess","trojan","shadowsocks"){return}
+ v:=h[x.ID];state,ms,at:="NEW",0,int64(0);if fresh(v,now){state,ms,at=v.State,v.MS,v.At}
+ fmt.Printf("%s|%s|%s|%s|%s|%d|%d\n",prefix,x.ID,x.Country,proto,state,ms,at)
+}
+func savedProfiles(path string)([]Profile,bool){
+ if _,e:=os.Stat(path);os.IsNotExist(e){return []Profile{},true}
+ p:=[]Profile{};if e:=walkProfiles(path,func(x Profile){p=append(p,x)});e!=nil||len(p)>32{return nil,false};return p,true
+}
+func listDiscovery(path,personal,health string,offset int)bool{
+ p,ok:=savedProfiles(personal);if !ok{return false};seen:=map[string]bool{}
+ for _,x:=range p{seen[x.ID]=true}
+ rows:=[]Profile{};if e:=walkProfiles(path,func(x Profile){if len(rows)<384&&!seen[x.ID]&&hexID.MatchString(x.ID)&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){rows=append(rows,x);seen[x.ID]=true}});e!=nil{return false}
+ h:=readHealth(health);now:=timeNow();rankCandidates(rows,h,"",now)
+ if offset>=len(rows){offset=0};end:=offset+12;if end>len(rows){end=len(rows)}
+ fmt.Printf("DISCOVERYPAGE|%d|%d|%d\n",offset,end,len(rows))
+ for _,x:=range rows[offset:end]{printDiscoveryRow("DISCOVERYROW",x,h,now)}
+ return true
+}
+func addDiscovered(path,personal,out,id string)bool{
+ if !hexID.MatchString(id){return false};p,ok:=savedProfiles(personal);if !ok{return false}
+ for _,x:=range p{if x.ID==id{return false}}
+ if len(p)>=32{return false}
+ n:=0;var found Profile
+ if e:=walkProfiles(path,func(x Profile){if x.ID==id&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){n++;found=x}});e!=nil||n!=1{return false}
+ p=append(p,found);b,e:=json.Marshal(p);if e!=nil||len(b)>256*1024{return false};write(out,b);return true
 }
