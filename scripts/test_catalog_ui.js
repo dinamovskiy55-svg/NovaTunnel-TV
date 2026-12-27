@@ -5,7 +5,7 @@ const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
 function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
  const elements={},calls=[],queue=[];let tick,keyHandler,visibilityHandler,phase=status,listing=initial,now=1700000000000,traffic='TRAFFIC|12000000|1000000',failStatus=false;
- function element(){return {disabled:false,hidden:false,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
+ function element(){return {disabled:false,hidden:false,style:{},attrs:{},children:[],_text:'',get textContent(){return this._text+this.children.map(x=>x.textContent).join(' ')},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(k,v){this.attrs[k]=v}}}
  const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn;if(name==='visibilitychange')visibilityHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
@@ -14,7 +14,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus=false;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.19');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.20');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -22,7 +22,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.19\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.20\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -49,7 +49,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const ctx={Date:{now:()=>now},document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
- if(startupMode){elements[startupMode==='pointer'?'modePointer':'modeRemote'].onclick();drain();}
+ if(startupMode&&!storage['nova-input-mode']){elements[startupMode==='pointer'?'modePointer':'modeRemote'].onclick()}drain();
  return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v},failNextStatus(){failStatus=true},visibility(v){doc.hidden=v;visibilityHandler();drain()}};
 }
 let s=scenario('00|0');assert.deepEqual(s.calls,['catalog','status','refresh-list']);s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
@@ -92,7 +92,7 @@ assert.equal(modeTest.elements.controlPanel.hidden,false);assert.equal(modeTest.
 assert.equal(modeTest.doc.activeElement,modeTest.elements.modeRemote);assert.ok(modeTest.key(39));assert.equal(modeTest.doc.activeElement,modeTest.elements.modePointer);assert.ok(modeTest.key(13));assert.equal(modeTest.elements.controlPanel.hidden,true);assert.equal(modeTest.doc.body.className,'pointerMode');assert.match(modeTest.elements.controlMode.textContent,/мышь/);
 assert.deepEqual(modeTest.calls,['catalog','status']);modeTest.elements.server.onclick();assert.equal(modeTest.elements.countryPanel.hidden,false);assert.equal(modeTest.doc.activeElement,modeTest.elements.modePointer);modeTest.elements.search.focus();assert.equal(modeTest.key(40),false);assert.ok(modeTest.key(461));assert.equal(modeTest.elements.countryPanel.hidden,true);
 modeTest.elements.tools.onclick();modeTest.elements.changeControl.onclick();assert.equal(modeTest.elements.controlPanel.hidden,false);modeTest.chooseMode('remote');assert.equal(modeTest.doc.body.className,'remoteMode');assert.equal(modeTest.doc.activeElement,modeTest.elements.changeControl);assert.deepEqual(modeTest.calls,['catalog','status']);
-let remembered=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-input-mode':'"pointer"'},null);assert.equal(remembered.doc.activeElement,remembered.elements.modePointer);assert.equal(remembered.calls.length,0);
+let remembered=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-input-mode':'"pointer"'},null);assert.equal(remembered.elements.controlPanel.hidden,true);assert.equal(remembered.doc.body.className,'pointerMode');assert.deepEqual(remembered.calls,['catalog','status']);
 console.log('Startup mode selection and switching passed');
 
 let live=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
@@ -174,3 +174,15 @@ old.connect();assert.ok(old.calls.includes('start-long 00'));assert.ok(!old.call
 console.log('Own service, preflight fallback and hidden polling checks passed');
 
 let elev=scenario('00|0\nUA|5');elev.elements.tools.onclick();elev.elements.tabAdvanced.onclick();elev.elements.ownElevate.onclick();elev.step();assert.ok(elev.calls.includes('elevate own'));assert.ok(elev.calls.includes('own status'));elev.connect();assert.ok(elev.calls.includes('own start-long 00'));
+
+let dashboard=scenario('00|0\nHEALTH|1\nUA|5');
+assert.equal(dashboard.elements.long.hidden,false);assert.equal(dashboard.elements.stop.hidden,true);
+assert.equal(dashboard.elements.browseHealth.disabled,false);dashboard.elements.browseHealth.onclick();dashboard.step();
+assert.equal(dashboard.elements.healthPanel.hidden,false);dashboard.elements.closeHealth.onclick();
+dashboard.elements.long.focus();dashboard.connect();dashboard.step();assert.equal(dashboard.elements.long.hidden,true);assert.equal(dashboard.elements.stop.hidden,false);assert.equal(dashboard.doc.activeElement,dashboard.elements.stop);
+dashboard.elements.openStats.onclick();assert.equal(dashboard.elements.pagePerformance.hidden,false);dashboard.elements.closeTools.onclick();
+dashboard.setPhase('ENTRY_CHECK 2 6');dashboard.step();assert.equal(dashboard.elements.connectProgress.hidden,false);assert.equal(dashboard.elements.connectProgressFill.style.width,'33%');assert.equal(dashboard.elements.connectProgress.attrs['aria-valuenow'],'2');
+dashboard.setPhase('ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');dashboard.step();assert.equal(dashboard.elements.connectProgress.hidden,true);
+dashboard.disconnect();dashboard.step();assert.equal(dashboard.elements.stop.hidden,true);assert.equal(dashboard.elements.long.hidden,false);
+let scanProgress=scenario('00|0\nHEALTH|1\nUA|5');scanProgress.elements.browseHealth.onclick();scanProgress.step();scanProgress.setPhase('SCANNING UA 2 4');scanProgress.step();assert.equal(scanProgress.elements.scanProgress.hidden,false);assert.equal(scanProgress.elements.scanProgressFill.style.width,'50%');scanProgress.setPhase('OFF');scanProgress.step();assert.equal(scanProgress.elements.scanProgress.hidden,true);
+console.log('TV dashboard, single primary action, saved mode, shortcuts and real progress tests passed');
