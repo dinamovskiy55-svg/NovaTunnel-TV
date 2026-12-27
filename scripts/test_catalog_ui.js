@@ -14,7 +14,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus=false;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.22');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.23');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -22,7 +22,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.22\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.23\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -205,3 +205,8 @@ assert.ok(stats.key(461));assert.equal(stats.elements.statsPanel.hidden,true);as
 stats.elements.tools.onclick();assert.equal(stats.elements.toolsPanel.hidden,false);assert.equal(stats.elements.statsPanel.hidden,true);assert.equal(stats.elements.pageConnection.hidden,false);assert.doesNotMatch(html,/id="tabPerformance"/);
 stats.elements.closeTools.onclick();stats.setPhase('OFF');stats.step();assert.equal(stats.elements.uploadMetric.textContent,'—');assert.equal(stats.elements.latencyMetric.textContent,'—');
 console.log('Separate statistics, live graph, bounded manual quality tests, settings and back focus passed');
+
+assert.match(html, /<\/div><p id="ownServiceNote" role="status" class="serviceStatus"><\/p><div class="buttons diagnosticActions">/);
+assert.match(html, /#toolsPanel \.diagnosticActions button\{flex-basis:28%\}/);
+assert.match(html, /#toolsPanel \.serviceStatus\{[^}]*width:100%[^}]*word-wrap:break-word/);
+console.log('Diagnostic status separated from actions, bounded wrapping styles present');
