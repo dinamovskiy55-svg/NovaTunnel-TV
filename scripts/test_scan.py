@@ -22,7 +22,7 @@ class ScanTest(unittest.TestCase):
     def test_confirmed(self):
         self.assertEqual(self.classify(3,3,1,0,0,0,"20 40 60"),"OK 40")
         self.assertEqual(self.classify(6,6,2,0,1,1,"10 30 100 200 500 900"),"OK 150")
-        self.assertEqual(self.classify(4,6,2,0,1,0,"10 100 300 500"),"OK 200")
+        self.assertEqual(self.classify(4,6,2,0,1,0,"10 100 300 500"),"PARTIAL 200")
 
     def test_uncertain(self):
         self.assertEqual(self.classify(2,6,1,0,1,1,"50 150"),"PARTIAL 100")
@@ -59,6 +59,37 @@ loc=UA'
 echo OK
 """
         self.assertEqual(self.shell(body),"OK")
+
+    def test_independent_web_fallback(self):
+        body = 'fetch_probe() {'+FUNCTIONS+"""
+GOOGLE=google; MOZILLA=mozilla; MICROSOFT=microsoft
+check_stop(){ :; }
+fetch_probe(){
+ case "$2" in
+ google) [ "$G_OK" = 1 ] || return 1; printf '\\n204 0.100\\n';;
+ mozilla) [ "$M_OK" = 1 ] || return 1; printf 'success\\n\\n200 0.200\\n';;
+ microsoft) [ "$MS_OK" = 1 ] || return 1; printf 'Microsoft Connect Test\\n\\n200 0.300\\n';;
+ esac
+}
+G_OK=1; M_OK=1; MS_OK=1
+web_probes 18792
+[ "$WEB_COUNT" = 2 ] && [ "$WEB_TIMES" = ' 100 200' ]
+G_OK=0; M_OK=1
+web_probes 18792
+[ "$WEB_COUNT" = 2 ] && [ "$WEB_TIMES" = ' 200 300' ]
+G_OK=0; M_OK=0
+web_probes 18792
+[ "$WEB_COUNT" = 1 ] && [ "$WEB_TIMES" = ' 300' ]
+MS_OK=0
+web_probes 18792
+[ "$WEB_COUNT" = 0 ]
+echo OK
+"""
+        self.assertEqual(self.shell(body),"OK")
+
+    def test_conflicting_country(self):
+        body='LOCAL_ERROR=0; GEO_MISMATCH=1; SAME_IP=0; GOOD_ROUNDS=2; HITS=6; TRIES=6; BEFORE=0; AFTER=0; TIMES="10 10 10 10 10 10"\\n'
+        self.assertEqual(self.shell(body+"classify_scan() {"+CLASSIFY+'\\nclassify_scan\\necho "$RESULT"'),"PARTIAL")
 
     def test_scan_download_measurement(self):
         func=SOURCE.split("  measure_scan_speed() {",1)[1].split("  # The same core",1)[0]
