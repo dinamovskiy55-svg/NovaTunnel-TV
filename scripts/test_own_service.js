@@ -6,7 +6,7 @@ function Service(){this.register=(name,cb)=>{assert.equal(name,'request');handle
 const cp={execFile(file,args,opts,cb){calls.push({file,args:Array.from(args),opts});pending=cb;}};
 vm.runInNewContext(src,{require(n){if(n==='webos-service')return Service;if(n==='child_process')return cp;if(n==='path')return require('node:path');throw Error(n);},__dirname:'/service',process:{getuid:()=>uid}});
 function request(action,sender='com.novatunnel.tv',isSubscription=false){const responses=[];handler({sender,isSubscription,payload:{action},respond:r=>responses.push(r)});return responses;}
-for(const a of ['status;id','start-long UA && id','worker 0 UA','setup-bundled','personal-import aa\n','status\r','../../bin/sh',{},'personal-import '+'a'.repeat(16385)]){
+for(const a of ['status;id','start-long UA && id','worker 0 UA','setup-bundled /tmp/evil.sh','upgrade-bundled /tmp/evil.sh','personal-import aa\n','status\r','../../bin/sh',{},'personal-import '+'a'.repeat(16385)]){
  const r=request(a);assert.equal(r[0].returnValue,false);assert.equal(calls.length,0);
 }
 assert.equal(request('status','other.app')[0].returnValue,false);
@@ -23,3 +23,9 @@ console.log('Restricted own service, caller and root checks, fixed argv, single 
 r=request('net-test latency');assert.deepEqual(calls[3].args,['/var/lib/novatunnel-tv/controller.sh','net-test','latency']);pending(null,'LATENCY|200|100|300|3');assert.equal(r[0].stdoutString,'LATENCY|200|100|300|3');
 r=request('net-test upload');assert.deepEqual(calls[4].args,['/var/lib/novatunnel-tv/controller.sh','net-test','upload']);pending(null,'UPLOAD|200|5');assert.equal(r[0].stdoutString,'UPLOAD|200|5');
 assert.equal(request('net-test upload extra')[0].notExecuted,true);
+
+r=request('setup-bundled');assert.deepEqual(calls[5].args,['/service/setup_launch.sh']);pending(null,'INSTALLING CHECK');assert.equal(r[0].stdoutString,'INSTALLING CHECK');
+r=request('upgrade-bundled');assert.deepEqual(calls[6].args,['/service/upgrade_fixed.sh']);assert.equal(calls[6].opts.timeout,110000);pending(null,'UPGRADE_OK');assert.equal(r[0].stdoutString,'UPGRADE_OK');
+uid=1000;assert.equal(request('setup-bundled')[0].errorCode,'ROOT_REQUIRED');assert.equal(calls.length,7);uid=0;
+assert.equal(request('upgrade-bundled','other.app')[0].returnValue,false);assert.equal(calls.length,7);
+console.log('Fixed setup/upgrade only from authorized rooted service');
