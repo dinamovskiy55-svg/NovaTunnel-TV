@@ -1171,109 +1171,13 @@ switch_exit() {
   return 0
 }
 prove || { avoid_candidate; retry "global exit proof failed"; }
-# Only downgrade candidates that failed exit selection when a different
-# candidate subsequently proved the full TUN on the same connection attempt.
-# This is an observed selection failure, not a measured latency or dead server.
+# Record failed selection only after another candidate proves the full TUN.
+# Do not invent latency, mark the server dead, or penalize shared WARP failure.
 if [ "$SLOT" != 00 ] && [ -n "$FAILED_IDS" ] && { [ ! -f "$BASE/health-v2.tsv" ] || [ "$(wc -c < "$BASE/health-v2.tsv")" -lt 4194304 ]; }; then
   FEEDBACK_AT=$(date +%s)
   case "$FEEDBACK_AT" in ''|*[!0-9]*) ;; *)
     for FID in $(printf '%s\n' $FAILED_IDS | sort -u); do
-      if [ "$FID" != "$ID" ] && printf '%s\n' "$FID" | grep -Eq '^[0-9a-f]{64}
-# Remember only a globally proven connection. Never store relay credentials.
-if printf '%s %s\n' "$PEER" "$PORT" > "$RUN/entry-last.tmp"; then mv "$RUN/entry-last.tmp" "$BASE/entry-last" || true; fi
-rm -f "$RUN/entry-avoid"
-journal "CONNECTED $SLOT"
-BEGIN=$(uptime_s)
-case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
-if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
-NEXT=$((BEGIN+30))
-MISSES=0
-SWITCH_COUNT=0; SWITCH_WINDOW="$BEGIN"
-STANDBY_DUE=$((BEGIN+60))
-while :; do
-  check_stop
-  NOW=$(uptime_s)
-  case "$NOW" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
-  ELAPSED=$((NOW-BEGIN))
-  if [ "$LEASE" = 0 ]; then
-    N="U$ELAPSED"
-  else
-    N=$((LEASE-ELAPSED))
-    [ "$N" -gt 0 ] || break
-  fi
-  if [ -f "$RUN/next" ] && [ "$SLOT" != 00 ] && [ ! -f "$RUN/pin" ]; then
-    rm -f "$RUN/next"
-    if switch_exit; then continue; fi
-    avoid_candidate; retry "next requested"
-  fi
-  [ "$(network_path)" = "$NET" ] || retry "local network changed"
-  if ! kill -0 "$A" 2>/dev/null; then touch "$RUN/entry-avoid"; retry "Aether exited"; fi
-  if ! kill -0 "$X" 2>/dev/null; then
-    if switch_exit; then continue; fi
-    avoid_candidate; retry "Xray exited"
-  fi
-  if ! kill -0 "$H" 2>/dev/null; then retry "Hev exited"; fi
-  case "$(local_link_state)" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
-  ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
-  ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || retry "peer route changed"
-  if [ "$NOW" -ge "$NEXT" ]; then
-    cap_logs
-    if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
-    if prove; then
-      MISSES=0
-      NEXT=$(($(uptime_s)+30))
-    else
-      check_stop
-      MISSES=$((MISSES+1))
-      if [ "$MISSES" -ge 3 ]; then
-        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
-        if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
-        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
-        if [ "$SLOT" = 00 ]; then
-          printf '%s\n' "$WITNESS" | grep -q '^warp=on$' || retry "Xray WARP unverified"
-        else
-          WIP=$(printf '%s\n' "$WITNESS" | grep '^ip=' | head -n1 | cut -d= -f2)
-          WLOC=$(printf '%s\n' "$WITNESS" | grep '^loc=' | head -n1 | cut -d= -f2)
-          if [ -z "$WIP" ] || [ "$WIP" = "$ENTRY" ] || [ "$WLOC" != "$WANT" ]; then
-            if switch_exit; then continue; fi
-            avoid_candidate; retry "exit unverified"
-          fi
-        fi
-        retry "global TUN proof unverified"
-      fi
-      say "DEGRADED $MISSES 3"
-      NEXT=$(($(uptime_s)+5))
-    fi
-    check_stop
-  fi
-  if [ -n "$B" ] && ! kill -0 "$B" 2>/dev/null; then wait "$B" 2>/dev/null || true; B=""; fi
-  # Automatic selection does not run extra Xray probes during healthy playback.
-  if [ -n "$L" ] && ! kill -0 "$L" 2>/dev/null; then wait "$L" 2>/dev/null || true; L=""; fi
-  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ -z "$L" ] && [ -z "$B" ] && [ -f "$RUN/sub-request" ]; then
-    printf '%s\n' RUNNING > "$RUN/sub-state"
-    subscription_refresh &
-    L=$!
-  fi
-  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ -z "$L" ] && [ -z "$B" ] && [ -f "$RUN/live-request" ]; then
-    if optional_memory_ok 196608; then
-      printf '%s\n' RUNNING > "$RUN/live-state"
-      rm -f "$RUN/live-request"
-      live_refresh &
-      L=$!
-    else
-      printf '%s\n' FAILED > "$RUN/live-state"
-      rm -f "$RUN/live-request"
-      journal "LIVE_REFRESH_SKIPPED memory"
-    fi
-  fi
-  if [ "$MISSES" -eq 0 ]; then
-    SHORT="-"; if [ -n "$ID" ]; then SHORT=$(printf '%.10s' "$ID"); fi
-    say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT $SHORT"
-  fi
-  sleep 2
-done
-exit 0
-; then
+      if [ "$FID" != "$ID" ] && printf '%s\n' "$FID" | grep -Eq '^[0-9a-f]{64}$'; then
         printf '%s PARTIAL 0 %s 0 0 CONNECT\n' "$FID" "$FEEDBACK_AT" >> "$BASE/health-v2.tsv" || true
       fi
     done
