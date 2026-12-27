@@ -88,8 +88,8 @@ echo OK
         self.assertEqual(self.shell(body),"OK")
 
     def test_conflicting_country(self):
-        body='LOCAL_ERROR=0; GEO_MISMATCH=1; SAME_IP=0; GOOD_ROUNDS=2; HITS=6; TRIES=6; BEFORE=0; AFTER=0; TIMES="10 10 10 10 10 10"\\n'
-        self.assertEqual(self.shell(body+"classify_scan() {"+CLASSIFY+'\\nclassify_scan\\necho "$RESULT"'),"PARTIAL")
+        body='LOCAL_ERROR=0; GEO_MISMATCH=1; SAME_IP=0; GOOD_ROUNDS=2; HITS=6; TRIES=6; BEFORE=0; AFTER=0; TIMES="10 10 10 10 10 10"\n'
+        self.assertEqual(self.shell(body+"classify_scan() {"+CLASSIFY+'\nclassify_scan\necho "$RESULT"'),"PARTIAL")
 
     def test_scan_download_measurement(self):
         func=SOURCE.split("  measure_scan_speed() {",1)[1].split("  # The same core",1)[0]
