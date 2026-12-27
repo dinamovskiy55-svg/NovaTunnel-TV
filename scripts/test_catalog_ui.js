@@ -81,7 +81,7 @@ s=scenario('00|0\nHEALTH|1\nUA|4','OFF','OFF',false,false,{'nova-country':'"UA"'
 
 
 assert.doesNotMatch(html,/id="(?:launchYT|launchNF|launchCustom|customID|dnsMode|traffic)"/);
-s=scenario('00|0\nUA|5');s.elements.tools.onclick();s.elements.tabAdvanced.onclick();s.elements.resetPrefs.onclick();assert.match(s.elements.resetPrefs.textContent,/Подтвердить/);s.elements.resetPrefs.onclick();assert.match(s.elements.resetNote.textContent,/сброшены/);assert.ok(!s.calls.includes('personal-clear'));
+s=scenario('00|0\nUA|5');s.elements.tools.onclick();s.elements.tabConnection.onclick();s.elements.resetPrefs.onclick();assert.match(s.elements.resetPrefs.textContent,/Подтвердить/);s.elements.resetPrefs.onclick();assert.match(s.elements.resetNote.textContent,/сброшены/);assert.ok(!s.calls.includes('personal-clear'));
 
 s=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-automation':'{"refresh":true,"economy":true}'});assert.ok(!s.calls.includes('refresh-list'));s.elements.tools.onclick();assert.match(s.elements.economy.textContent,/вкл/);s.elements.economy.onclick();assert.match(s.elements.economy.textContent,/выкл/);s.step();assert.ok(s.calls.includes('refresh-list'));
 
@@ -222,4 +222,18 @@ let unapproved=scenario('00|0\nUA|5','OFF','OFF',false,false,{'test-own-fail':'y
 let activeRoot=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00','OFF',false,false,{'test-own-fail':'yes','nova-root-auto-restore':'true'});activeRoot.step();assert.ok(!activeRoot.calls.includes('elevate own'));activeRoot.disconnect();activeRoot.step();activeRoot.step();assert.equal(activeRoot.calls.filter(x=>x==='elevate own').length,1);
 console.log('Primary service, own installation and upgrade, bounded cold recovery and explicit root consent passed');
 
-let protectedUi=scenario('00|0\nUA|5');protectedUi.elements.tools.onclick();protectedUi.elements.tabAdvanced.onclick();protectedUi.elements.guardPref.onclick();protectedUi.elements.closeTools.onclick();protectedUi.connect();assert.ok(protectedUi.calls.includes('start-protected 00'));console.log('Opt-in protection selection tested');
+let protectedUi=scenario('00|0\nUA|5');protectedUi.elements.tools.onclick();protectedUi.elements.tabSafety.onclick();protectedUi.elements.guardPref.onclick();protectedUi.elements.closeTools.onclick();protectedUi.connect();assert.ok(protectedUi.calls.includes('start-protected 00'));console.log('Opt-in protection selection tested');
+
+let prefStorage={},favUi=scenario('00|0\nUA|5\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|2\nPERSONALROW|'+('a'.repeat(64))+'|DE|vless|OK|120|1700000000\nPERSONALROW|'+('b'.repeat(64))+'|UA|trojan|NEW|0|0','OFF','OFF',false,false,prefStorage);
+favUi.elements.routeToggle.onclick();assert.equal(favUi.elements.routeDetails.hidden,false);
+favUi.elements.routeToggle.onclick();assert.equal(favUi.elements.routeDetails.hidden,true);
+favUi.elements.server.onclick();favUi.elements.tabSavedServers.onclick();
+let secondFavorite=favUi.elements.personalRows.children[1].children[2];
+secondFavorite.onclick();assert.equal(JSON.parse(prefStorage['nova-saved-favorites'])['b'.repeat(64)],true);
+assert.equal(favUi.elements.personalRows.children[0].children[2].attrs['aria-pressed'],'true');
+assert.match(favUi.elements.personalRows.children[0].children[0].textContent,/Не проверен/);
+favUi.elements.personalRows.children[0].children[2].onclick();assert.equal(JSON.parse(prefStorage['nova-saved-favorites'])['b'.repeat(64)],undefined);
+favUi.elements.closeCountry.onclick();favUi.elements.tools.onclick();
+favUi.elements.tabAdvanced.onclick();assert.equal(favUi.elements.pageSafety.hidden,true);
+favUi.elements.tabSafety.onclick();assert.equal(favUi.elements.pageSafety.hidden,false);assert.equal(favUi.elements.pageAdvanced.hidden,true);
+console.log('Route details, favorites, real statuses and separation of safety settings passed');

@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.25 public alpha
+# NovaTunnel TV 0.9.26 public alpha
+
+## 0.9.26: TV interface
+
+Larger dashboard controls, collapsible route details, distinct status badges and local saved-server favorites, separate Safety tab and spatial remote navigation. Statistics remains separate. Backend 0.9.25 is unchanged; no component upgrade is needed if already installed.
 
 ## 0.9.25 update
 
