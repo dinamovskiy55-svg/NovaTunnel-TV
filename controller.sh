@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.16: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.17: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.16
+  echo 0.9.17
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.16'
+  echo 'BACKEND|0.9.17'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -146,7 +146,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.16\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.17\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -631,7 +631,7 @@ open_entry() {
 }
 # Run-lock owner is the only scan writer; compact only when necessary.
 cap_scan_logs() {
-  for F in health-v2.tsv scan-quick.tsv scan-speed.tsv; do
+  for F in health-v2.tsv scan-quick.tsv scan-speed.tsv quality-v1.tsv; do
     [ -f "$BASE/$F" ] || continue
     NBYTES=$(stat -c %s "$BASE/$F" 2>/dev/null) || continue
     case "$NBYTES" in ''|*[!0-9]*) continue;; esac
@@ -795,6 +795,72 @@ if [ "$1" = scan-worker ]; then
       }')
     [ -n "$RATE" ]
   }
+  # Country-aware, bounded public speed tests (LibreSpeed and public looking-glass).
+  # https://librespeed.org/backend-servers/servers.php
+  # https://lg-ua-kyiv.friendhosting.net/ (50M public test file)
+  region_target() {
+    REG_URL=""; REG_KIND=""
+    case "$1" in
+      UA) REG_URL=https://lg-ua-kyiv.friendhosting.net/files/50MB.bin; REG_KIND=range;;
+      NL) REG_URL=https://ams.speedtest.clouvider.net/backend/garbage.php; REG_KIND=libre;;
+      DE) REG_URL=https://fra.speedtest.clouvider.net/backend/garbage.php; REG_KIND=libre;;
+      US) REG_URL=https://nyc.speedtest.clouvider.net/backend/garbage.php; REG_KIND=libre;;
+      GB) REG_URL=https://lon.speedtest.clouvider.net/backend/garbage.php; REG_KIND=libre;;
+      FI) REG_URL=https://www.librespeed.fi/backend/garbage.php; REG_KIND=libre;;
+      PL) REG_URL=https://speedtest.kamilszczepanski.com/garbage.php; REG_KIND=libre;;
+      CZ) REG_URL=https://speedtest.cesnet.cz/backend/garbage.php; REG_KIND=libre;;
+      IT) REG_URL=https://st-be-rm2.infra.garr.it/garbage.php; REG_KIND=libre;;
+      JP) REG_URL=https://librespeed.a573.net/backend/garbage.php; REG_KIND=libre;;
+      RS) REG_URL=https://speedtest1.sox.rs/librespeed/backend/garbage.php; REG_KIND=libre;;
+      GR) REG_URL=https://argalasti.skoultsos.eu/backend/garbage.php; REG_KIND=libre;;
+      BG) REG_URL=https://lg-bg.friendhosting.net/files/50MB.bin; REG_KIND=range;;
+      CH) REG_URL=https://lg-ch.friendhosting.net/files/50MB.bin; REG_KIND=range;;
+      LV) REG_URL=https://lg-lv.friendhosting.net/files/50MB.bin; REG_KIND=range;;
+      RO) REG_URL=https://lg-ro.friendhosting.net/files/50MB.bin; REG_KIND=range;;
+      BR) REG_URL=https://lg-br.friendhosting.net/files/50MB.bin; REG_KIND=range;;
+      ES) REG_URL=https://lg-es.friendhosting.net/files/50MB.bin; REG_KIND=range;;
+    esac
+    [ -n "$REG_URL" ]
+  }
+  measure_region_speed() {
+    region_target "$WANT" || return 1
+    RC=0
+    if [ "$REG_KIND" = libre ]; then
+      REG_URL="$REG_URL?ckSize=4"
+      EXPECT_CODE=200
+      DATA=$(curl -q -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --connect-timeout 3 --max-time 4 --max-filesize 4194304 -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_starttransfer} %{time_total}\n' "$REG_URL" 2>/dev/null) || RC=$?
+    else
+      EXPECT_CODE=206
+      DATA=$(curl -q -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --range 0-4194303 --connect-timeout 3 --max-time 4 --max-filesize 4194304 -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_starttransfer} %{time_total}\n' "$REG_URL" 2>/dev/null) || RC=$?
+    fi
+    # Reject HTML errors, ignored Range, tiny or incomplete samples and non-HTTPS redirects.
+    MEASURED=$(printf '%s\n' "$DATA" | awk -v rc="$RC" -v code="$EXPECT_CODE" '
+      NF==4 && $1==code && $2~/^[0-9]+$/ && $2>=131072 && $2<=4194304 &&
+      $3~/^[0-9]+([.][0-9]+)?$/ && $4~/^[0-9]+([.][0-9]+)?$/ &&
+      $3>0 && $4<=4.5 && $4-$3>=0.15 &&
+      ((rc==0 && $2==4194304) || (rc==28 && $4>=3.8 && $4-$3>=1)) {
+        r=int($2*8/($4-$3)/100000+0.5);if(r>0&&r<=100000)print r,int($3*1000+0.5)
+      }')
+    [ -n "$MEASURED" ] || return 1
+    read -r RATE REGION_MS <<EOF
+$MEASURED
+EOF
+    [ "$RATE" -gt 0 ] && [ "$REGION_MS" -gt 0 ] || return 1
+    RATE_SCOPE=REGIONAL
+  }
+  # Optional independent source. Only compare matching observed IPs; missing
+  # or rate-limited API results are unknown, not proof of failure.
+  second_geo() {
+    SECOND_LOC=--
+    G2=$(fetch_probe 18792 https://ipinfo.io/json) || return 1
+    read_probe "$G2" && [ "$CODE" = 200 ] || return 1
+    G2IP=$(printf '%s\n' "$G2" | sed -n 's/^[[:space:]]*"ip":[[:space:]]*"\([0-9.]*\)".*$/\1/p' | head -n1)
+    G2LOC=$(printf '%s\n' "$G2" | sed -n 's/^[[:space:]]*"country":[[:space:]]*"\([A-Z][A-Z]\)".*$/\1/p' | head -n1)
+    [ "$G2IP" = "$1" ] && [ -n "$G2LOC" ] || return 1
+    SECOND_LOC="$G2LOC"
+    [ "$SECOND_LOC" = "$ACTUAL_LOC" ] || GEO_CONFLICT=1
+    return 0
+  }
   # The same core serves the availability and sequential download tests.
   probe_round() {
     ROUND_GEO=0; ROUND_WEB=0
@@ -810,19 +876,26 @@ if [ "$1" = scan-worker ]; then
       if read_probe "$D" && [ "$CODE" = 200 ] && trace_fields "$D"; then
         add_hit
         GEO_SEEN=1
+        ACTUAL_LOC="$PROBE_LOC"
+        ROUND_IP="$PROBE_IP"
         if [ "$PROBE_IP" = "$ENTRY" ]; then SAME_IP=1
         elif [ "$PROBE_LOC" != "$WANT" ]; then GEO_MISMATCH=1
         else ROUND_GEO=1; fi
+        check_stop
+        second_geo "$ROUND_IP" || true
       fi
       TRIES=$((TRIES+2))
       web_probes 18792
       HITS=$((HITS+WEB_COUNT)); TIMES="$TIMES $WEB_TIMES"
       if [ "$WEB_COUNT" -eq 2 ]; then ROUND_WEB=1; fi
-      if [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != discovery ] && [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
+      if [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ] && [ "$GEO_CONFLICT" = 0 ]; then
         check_stop
         SPEED_TRIED=1
-        RATE=0
-        if ! measure_scan_speed; then RATE=0; fi
+        RATE=0; REGION_MS=0; RATE_SCOPE=NONE
+        if ! measure_region_speed; then
+          RATE=0; REGION_MS=0
+          if measure_scan_speed; then RATE_SCOPE=GLOBAL; else RATE=0; fi
+        fi
         check_stop
       fi
       if ! kill -0 "$X" 2>/dev/null; then LOCAL_ERROR=1; fi
@@ -837,7 +910,7 @@ if [ "$1" = scan-worker ]; then
   }
   classify_scan() {
     RESULT=PARTIAL
-    if [ "$LOCAL_ERROR" -eq 0 ] && [ "${GEO_MISMATCH:-0}" -eq 0 ] && [ "${SAME_IP:-0}" -eq 0 ] && { { [ "$GOOD_ROUNDS" -eq 2 ] && [ "$HITS" -eq 6 ] && [ "$TRIES" -eq 6 ]; } || { [ "$GOOD_ROUNDS" -eq 1 ] && [ "$HITS" -eq 3 ] && [ "$TRIES" -eq 3 ]; }; }; then
+    if [ "$LOCAL_ERROR" -eq 0 ] && [ "${GEO_MISMATCH:-0}" -eq 0 ] && [ "${SAME_IP:-0}" -eq 0 ] && [ "${GEO_CONFLICT:-0}" -eq 0 ] && { { [ "$GOOD_ROUNDS" -eq 2 ] && [ "$HITS" -ge 5 ] && [ "$TRIES" -eq 6 ]; } || { [ "$GOOD_ROUNDS" -eq 1 ] && [ "$HITS" -eq 3 ] && [ "$TRIES" -eq 3 ]; }; }; then
       RESULT=OK
     elif [ "$HITS" -eq 0 ] && [ "$TRIES" -eq 6 ] && [ "$LOCAL_ERROR" -eq 0 ] && [ "$BEFORE" = 1 ] && [ "$AFTER" = 1 ]; then
       RESULT=FAIL
@@ -863,7 +936,7 @@ if [ "$1" = scan-worker ]; then
     valid_slot "$WANT" && [ "$WANT" != 00 ] && [ "$WANT" != AA ] && [ "$WANT" != ZZ ] && { [ "$SLOT" = ZZ ] || [ "$WANT" = "$SLOT" ]; } || die "invalid candidate country"
     printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
     BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; CONFIG_ERROR=0; GEO_MISMATCH=0; SAME_IP=0; GEO_SEEN=0; TIMES=""
-    RATE=0; SPEED_TRIED=0
+    RATE=0; SPEED_TRIED=0; REGION_MS=0; RATE_SCOPE=NONE; ACTUAL_LOC=--; SECOND_LOC=--; GEO_CONFLICT=0
     entry_probe || die "WARP entry lost; scan interrupted"
     probe_round || LOCAL_ERROR=1
     check_stop
@@ -889,6 +962,7 @@ if [ "$1" = scan-worker ]; then
     elif [ "$CONFIG_ERROR" = 1 ]; then REASON=CONFIG
     elif [ "$LOCAL_ERROR" = 1 ]; then REASON=LOCAL
     elif [ "$SAME_IP" = 1 ]; then REASON=SAME_IP
+    elif [ "$GEO_CONFLICT" = 1 ]; then REASON=GEO_CONFLICT
     elif [ "$GEO_MISMATCH" = 1 ]; then REASON=GEO
     elif [ "$HITS" = 0 ]; then REASON=REFERENCE
     elif [ "$GEO_SEEN" = 0 ]; then REASON=NO_GEO
@@ -899,7 +973,8 @@ if [ "$1" = scan-worker ]; then
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
     cap_logs
     printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
-    if [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != discovery ]; then printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"; fi
+    printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"
+    printf '%s %s %s %s %s %s %s\n' "$ID" "$AT" "$ACTUAL_LOC" "$SECOND_LOC" "$RATE_SCOPE" "$RATE" "$REGION_MS" >> "$BASE/quality-v1.tsv" || die "cannot save quality result"
     cap_scan_logs
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"
@@ -1046,6 +1121,12 @@ prove() {
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
 record_exit() {
   if [ "$SLOT" != 00 ]; then
+    PROOF_AT=$(date +%s)
+    case "$PROOF_AT" in ''|*[!0-9]*) ;; *)
+      if printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' && { [ ! -f "$BASE/health-v2.tsv" ] || [ "$(wc -c < "$BASE/health-v2.tsv")" -lt 4194304 ]; }; then
+        printf '%s OK 0 %s 0 0 TUN_OK\n' "$ID" "$PROOF_AT" >> "$BASE/health-v2.tsv" || true
+      fi;;
+    esac
     printf '%s\n' "$ID" > "$BASE/preferred-$SLOT"
     RFILE="$BASE/recent-$SLOT"
     { printf '%s\n' "$ID"; if [ -f "$RFILE" ]; then cat "$RFILE"; fi; } | awk 'length($0)==64&&!seen[$0]++{print;if(++n==8)exit}' > "$RUN/recent.tmp" && mv "$RUN/recent.tmp" "$RFILE" || true
