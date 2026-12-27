@@ -55,9 +55,24 @@ say(){ printf 'INSTALLING %s\n' "$1" > "$RUN/state.tmp"; mv "$RUN/state.tmp" "$R
 check_stop(){ [ ! -e "$RUN/stop" ] || die "Installation cancelled"; }
 say CHECK
 rm -f "$BASE/setup-error"
-DEFAULT=$(ip -4 route show default) || die "Cannot read default route"
-[ "$(printf '%s\n' "$DEFAULT" | grep -c '^default ')" = 1 ] || die "Expected one default IPv4 route"
-printf '%s\n' "$DEFAULT" | grep -Eq ' dev eth0( |$)' || die "Ethernet required"
+# Accept a single unambiguous IPv4 default via a physical LAN/Wi-Fi device.
+network_path() {
+  ip -4 route show default | awk '
+    $1=="default" {
+      n++; g=""; d=""; bad=0; gc=0; dc=0
+      for(i=2;i<=NF;i++){
+        if($i=="via"){gc++;g=$(i+1)}
+        if($i=="dev"){dc++;d=$(i+1)}
+        if($i=="nexthop"||$i=="linkdown"||$i=="dead")bad=1
+      }
+      if(gc!=1||dc!=1||bad||d!~/^(eth|wlan)[0-9]+$/)next
+      if(split(g,a,".")!=4)next
+      valid=1;for(i=1;i<=4;i++)if(a[i]!~/^[0-9]+$/||a[i]+0>255)valid=0
+      if(valid&&a[1]+0>0&&a[1]+0<224&&a[1]+0!=127){ok++;gw=g;dev=d}
+    }
+    END{if(n==1&&ok==1)print gw,dev;else exit 1}'
+}
+NET=$(network_path) || die "Connect LAN or Wi-Fi with one IPv4 default route"
 if ip link show novatvtest >/dev/null 2>&1; then die "Existing VPN interface"; fi
 for route in 0.0.0.0/1 128.0.0.0/1 162.159.198.2/32; do
   R=$(ip -4 route show exact "$route") || die "Route inspection failed"
@@ -155,6 +170,6 @@ for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installat
 COMMITTING=1
 # Publish controller last: the UI cannot see an installed controller too early.
 for f in xray aether hev catalog-tool aether-masque.toml controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.3' ] || die "Controller version mismatch"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.7.4' ] || die "Controller version mismatch"
 printf '%s\n' OFF > "$BASE/last-state"
 SUCCESS=1

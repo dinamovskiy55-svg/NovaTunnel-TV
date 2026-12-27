@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.7.3: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.7.4: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -14,13 +14,30 @@ TUN=novatvtest
 [ -d "$BASE" ] || { echo "ERROR: install controller first"; exit 1; }
 say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state"; }
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
+# Accept a single unambiguous IPv4 default via a physical LAN/Wi-Fi device.
+network_path() {
+  ip -4 route show default | awk '
+    $1=="default" {
+      n++; g=""; d=""; bad=0; gc=0; dc=0
+      for(i=2;i<=NF;i++){
+        if($i=="via"){gc++;g=$(i+1)}
+        if($i=="dev"){dc++;d=$(i+1)}
+        if($i=="nexthop"||$i=="linkdown"||$i=="dead")bad=1
+      }
+      if(gc!=1||dc!=1||bad||d!~/^(eth|wlan)[0-9]+$/)next
+      if(split(g,a,".")!=4)next
+      valid=1;for(i=1;i<=4;i++)if(a[i]!~/^[0-9]+$/||a[i]+0>255)valid=0
+      if(valid&&a[1]+0>0&&a[1]+0<224&&a[1]+0!=127){ok++;gw=g;dev=d}
+    }
+    END{if(n==1&&ok==1)print gw,dev;else exit 1}'
+}
 case "${1:-status}" in
 version)
-  echo 0.7.3
+  echo 0.7.4
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.7.3'
+  echo 'BACKEND|0.7.4'
   echo 'HEALTH|1'
   if [ -s "$BASE/countries.json" ]; then "$BASE/catalog-tool" list "$BASE/countries.json"; fi
   exit 0 ;;
@@ -295,13 +312,10 @@ case "$(uname -m)" in aarch64|armv7l|armv7) ;; *) die "unsupported architecture"
 [ -c /dev/net/tun ] || die "TUN missing"
 [ -x /usr/bin/nohup ] || die "nohup missing"
 if ip link show "$TUN" >/dev/null 2>&1; then die "test TUN already exists"; fi
-# Use current default route, not a hard-coded home address.
-DEFAULT=$(ip -4 route show default)
-[ "$(printf '%s\n' "$DEFAULT" | grep -c '^default ')" = 1 ] || die "expected one IPv4 default route"
-GW=$(printf '%s\n' "$DEFAULT" | awk '{for(i=1;i<NF;i++)if($i=="via")print $(i+1)}')
-IFACE=$(printf '%s\n' "$DEFAULT" | awk '{for(i=1;i<NF;i++)if($i=="dev")print $(i+1)}')
-[ -n "$GW" ] && [ -n "$IFACE" ] || die "default route unsupported"
-[ "$IFACE" = eth0 ] || die "alpha supports Ethernet only"
+# Resolve active physical route at every start/retry.
+NET=$(network_path) || retry "LAN or Wi-Fi IPv4 route unavailable"
+GW=${NET%% *}
+IFACE=${NET#* }
 [ -z "$(ip -4 route show exact "$PEER/32")" ] || die "peer route already exists"
 [ -z "$(ip -4 route show exact 0.0.0.0/1)" ] || die "existing split route"
 [ -z "$(ip -4 route show exact 128.0.0.0/1)" ] || die "existing split route"
@@ -426,6 +440,7 @@ if [ "$1" = scan-worker ]; then
     probe_round || LOCAL_ERROR=1
     check_stop
     # Never label a relay dead when the shared reference path is unavailable.
+    [ "$(network_path)" = "$NET" ] || die "local network changed; scan interrupted"
     if [ "$HITS" -eq 0 ] && [ "$BEFORE" = 1 ]; then
       if reference_all; then AFTER=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
     fi
@@ -524,7 +539,8 @@ ip route add 0.0.0.0/1 dev "$TUN" || die "first route failed"
 R1=1
 ip route add 128.0.0.0/1 dev "$TUN" || die "second route failed"
 R2=1
-ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
+[ "$(network_path)" = "$NET" ] || retry "local network changed"
+ip route get 1.1.1.1 | grep -Eq " dev $TUN( |$)" || die "route proof failed"
 # HTTPS proof checks IPv4 routing and reports only validated public metadata.
 prove() {
   DATA=$(curl -4fsS --noproxy '*' --max-time 10 "$TRACE") || return 1
@@ -573,8 +589,10 @@ while :; do
     [ "$N" -gt 0 ] || break
   fi
   if ! kill -0 "$A" || ! kill -0 "$X" || ! kill -0 "$H"; then avoid_candidate; retry "core exited"; fi
-  ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
-  ip route get "$PEER" | grep -q "dev $IFACE" || die "peer route changed"
+  # Release only our original routes, then retry with a new snapshot.
+  [ "$(network_path)" = "$NET" ] || retry "local network changed"
+  ip route get 1.1.1.1 | grep -Eq " dev $TUN( |$)" || die "route changed"
+  ip route get "$PEER" | grep -Eq " dev $IFACE( |$)" || retry "peer route changed"
   if [ "$NOW" -ge "$NEXT" ]; then
     if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
     if prove; then

@@ -14,12 +14,12 @@ SRC_PATH = "/media/developer/apps/usr/palm/applications/com.novatunnel.tv/backen
 SECOND_PATH = "/media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend"
 
 class SetupTest(unittest.TestCase):
-    def run_case(self, mode, arch="aarch64"):
+    def run_case(self, mode, arch="aarch64", iface="eth0"):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)
             base, src, files = (root/x for x in ("base","bundle","fixtures"))
             src.mkdir(); files.mkdir()
-            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.7.3;; status) echo OFF;; catalog) echo BACKEND\\|0.7.3;; esac\n")
+            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.7.4;; status) echo OFF;; catalog) echo BACKEND\\|0.7.4;; esac\n")
             (src/"catalog-tool").write_text("#!/bin/sh\nexit 0\n")
             (src/"catalog-tool-armv7").write_text("#!/bin/sh\nexit 0\n")
             xray = files/"xray"; xray.write_text("#!/bin/sh\nexit 0\n")
@@ -73,7 +73,7 @@ curl(){
   esac
 }
 """
-            mocks=mocks.replace("echo aarch64","echo "+arch)
+            mocks=mocks.replace("echo aarch64","echo "+arch).replace("dev eth0","dev "+iface)
             if mode=="warp": mocks=mocks.replace("&& printf 'warp=on\\n'","&& false") + "\nsleep(){ :; }\n"
             if mode=="space": mocks=mocks.replace("999998","30000")
             if mode=="small": mocks=mocks.replace("999998","40960")
@@ -108,6 +108,8 @@ curl(){
 
     def test_fresh_setup(self): self.run_case("ok")
     def test_armv7_setup(self): self.run_case("ok","armv7l")
+    def test_wifi_arm64(self): self.run_case("ok","aarch64","wlan0")
+    def test_wifi_armv7(self): self.run_case("ok","armv7l","wlan0")
     def test_small_partition(self): self.run_case("small","armv7l")
     def test_low_space(self): self.run_case("space")
     def test_checksum_failure(self): self.run_case("hash")

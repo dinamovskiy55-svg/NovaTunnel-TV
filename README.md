@@ -1,3 +1,7 @@
+## 0.7.4 — experimental Wi-Fi support
+
+Public update based on 0.7.3. Installer and controller accept a single IPv4 default route over ethN or wlanN. No system default route is changed; the pinned WARP peer route uses the selected physical gateway. A changed or missing default triggers bounded recovery and route cleanup; ambiguous multiple defaults are rejected. Wi-Fi/ARMv7 physical validation pending. Existing Homebrew approval gate is retained until CI is verified. Public automatic relay selection remains unchanged. No kill switch or DNS/IPv6 enforcement.
+
 # NovaTunnel TV 0.6.5 Alpha
 
 Experimental IPv4 client for rooted LG webOS. WARP-only TUN and short background operation were confirmed on an LG C5 in earlier versions. This release adds country-based selection, search, favorites and automatic initial on-TV catalog loading and manual refresh from the same public collector URL used in the Android project. The native ARM64 helper parses supported VLESS TLS/REALITY TCP and TLS WebSocket links, deduplicates entries and counts advertised country labels. Counts are not measured availability. Other protocols are not supported. No credentials in the repository or GUI.

@@ -1,3 +1,7 @@
+## 0.7.4 — experimental Wi-Fi support
+
+LAN or Wi-Fi (ethN/wlanN) with one IPv4 default gateway. Disconnect unused network if two defaults exist. Install over existing IPK and update components while disconnected. Wi-Fi/ARMv7 physical validation pending. No kill switch; network switching may temporarily expose direct traffic.
+
 # NovaTunnel TV — 0.6.5 Alpha installation
 
 Experimental client for an already rooted ARM64 LG webOS TV with Ethernet, /dev/net/tun and a functioning root Homebrew Channel service. Earlier components were tested on LG C5 only. Never overwrite system partitions. IPv6, local DNS and more-specific routes may bypass the tunnel; no kill switch. Public VLESS relays are untrusted. Do not use for sensitive traffic.

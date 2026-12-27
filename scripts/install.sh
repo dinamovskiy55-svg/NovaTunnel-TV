@@ -5,7 +5,7 @@ umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 BASE=/var/lib/novatunnel-tv
-IPK=com.novatunnel.tv_0.7.3_all.ipk
+IPK=com.novatunnel.tv_0.7.4_all.ipk
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "Run on the rooted TV via SSH"
 [ "$(uname -m)" = aarch64 ] || die "SSH fallback supports ARM64 only; use Homebrew setup for ARMv7"
@@ -13,8 +13,24 @@ die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 for cmd in ip curl sha256sum tar unzip nohup luna-send-pub mktemp awk; do
   command -v "$cmd" >/dev/null || die "Missing tool: $cmd"
 done
-[ "$(ip -4 route show default | grep -c '^default ')" = 1 ] || die "Expected one default IPv4 route"
-ip -4 route show default | grep -Eq ' dev eth0( |$)' || die "Ethernet required"
+# Accept a single unambiguous IPv4 default via a physical LAN/Wi-Fi device.
+network_path() {
+  ip -4 route show default | awk '
+    $1=="default" {
+      n++; g=""; d=""; bad=0; gc=0; dc=0
+      for(i=2;i<=NF;i++){
+        if($i=="via"){gc++;g=$(i+1)}
+        if($i=="dev"){dc++;d=$(i+1)}
+        if($i=="nexthop"||$i=="linkdown"||$i=="dead")bad=1
+      }
+      if(gc!=1||dc!=1||bad||d!~/^(eth|wlan)[0-9]+$/)next
+      if(split(g,a,".")!=4)next
+      valid=1;for(i=1;i<=4;i++)if(a[i]!~/^[0-9]+$/||a[i]+0>255)valid=0
+      if(valid&&a[1]+0>0&&a[1]+0<224&&a[1]+0!=127){ok++;gw=g;dev=d}
+    }
+    END{if(n==1&&ok==1)print gw,dev;else exit 1}'
+}
+NET=$(network_path) || die "Connect LAN or Wi-Fi with one IPv4 default route"
 [ ! -L "$BASE" ] || die "Unsafe destination"
 [ ! -e "$BASE/run" ] || die "Stop NovaTunnel and wait until OFF"
 if ip link show novatvtest >/dev/null 2>&1; then die "Existing VPN interface"; fi
