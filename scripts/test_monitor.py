@@ -37,4 +37,76 @@ class MonitorTest(unittest.TestCase):
             (run/"pid").unlink();(run/"state").unlink();run.rmdir()
             self.assertEqual(call("status"),"OFF")
             self.assertEqual(call("traffic"),"TRAFFIC_ERROR")
+class PerformanceTest(unittest.TestCase):
+    def shell(self, script):
+        r=subprocess.run(["sh","-eu","-c",script],text=True,capture_output=True,timeout=10)
+        self.assertEqual(r.returncode,0,r.stderr)
+        return r.stdout.strip()
+
+    def test_proxy_readiness(self):
+        func=SOURCE.split("proxy_ready() {",1)[1].split("\n}",1)[0]
+        self.assertEqual(self.shell("proxy_ready() {"+func+"\n}\n"+"""
+check_stop(){ :; }
+kill(){ return 0; }
+awk(){ return 0; }
+sleep(){ echo unexpected_sleep; return 1; }
+proxy_ready 123 4968
+echo ready
+"""),"ready")
+        self.assertEqual(self.shell("proxy_ready() {"+func+"\n}\n"+"""
+check_stop(){ :; }
+kill(){ return 1; }
+if proxy_ready 123 4968; then exit 7; fi
+echo dead
+"""),"dead")
+        self.assertEqual(self.shell("proxy_ready() {"+func+"\n}\n"+"""
+check_stop(){ :; }
+kill(){ return 0; }
+awk(){ return 1; }
+sleep(){ echo wait; }
+proxy_ready 123 4968
+echo ready
+"""),"wait\nwait\nready")
+
+    def test_tun_requires_address_and_up(self):
+        func=SOURCE.split("tun_ready() {",1)[1].split("\n}",1)[0]
+        self.assertEqual(self.shell("tun_ready() {"+func+"\n}\n"+"""
+H=123; TUN=novatvtest
+check_stop(){ :; }
+kill(){ return 0; }
+sleep(){ echo unexpected_sleep; return 1; }
+ip(){ if [ "$1" = -4 ]; then echo 'inet 198.18.0.1/32 scope global'; else echo '1: novatvtest: <POINTOPOINT,UP,LOWER_UP>'; fi; }
+tun_ready
+echo ready
+"""),"ready")
+        self.assertEqual(self.shell("tun_ready() {"+func+"\n}\n"+"""
+H=123; TUN=novatvtest
+check_stop(){ :; }
+kill(){ return 0; }
+sleep(){ echo wait; }
+ip(){ if [ "$1" = -4 ]; then echo 'inet 198.18.0.1/32 scope global'; else echo '1: novatvtest: <POINTOPOINT,LOWER_UP>'; fi; }
+if tun_ready; then exit 7; fi
+echo not_ready
+"""),"wait\nwait\nwait\nnot_ready")
+
+    def test_hev_profile(self):
+        func=SOURCE.split("hev_profile() {",1)[1].split("\n# ",1)[0].split("\n}\n",1)[0]
+        writer=SOURCE.split("write_hev() {",1)[1].split("\n}",1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp)
+            (p/"mtu").write_text("1420\n")
+            func=func.replace('/sys/class/net/$IFACE/mtu',str(p/"mtu"))
+            shell="hev_profile() {"+func+"\n}\nwrite_hev() {"+writer+"\n}\n"
+            shell+="BASE="+str(p)+"; IFACE=eth0\noptional_memory_ok(){ return 1; }\nhev_profile\nwrite_hev\n"
+            self.shell(shell)
+            cfg=(p/"hev.yml").read_text()
+            self.assertIn("mtu: 1420",cfg)
+            self.assertIn("tcp-buffer-size: 32768",cfg)
+            self.assertIn("udp-recv-buffer-size: 262144",cfg)
+            (p/"mtu").write_text("1500\n")
+            self.shell(shell.replace("return 1","return 0"))
+            cfg=(p/"hev.yml").read_text()
+            self.assertIn("mtu: 1500",cfg)
+            self.assertNotIn("tcp-buffer-size",cfg)
+
 if __name__=="__main__": unittest.main()
