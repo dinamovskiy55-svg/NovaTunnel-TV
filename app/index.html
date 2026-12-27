@@ -185,7 +185,7 @@ function drawSavedRows(){
 }
 function discoveryControls(){
  var off=lastStatus==='OFF'&&backendReady&&discoveryCap&&!personalCheckRunning;
- $('personalCheck').disabled=!off||!privateCount;$('discoverSearch').disabled=!off;$('personalCancel').hidden=!personalCheckRunning;$('personalCancel').disabled=!personalCheckRunning;$('personalChoose').disabled=!off||!privateCount;savedButtons.forEach(function(b){b.disabled=!off});
+ $('personalCheck').disabled=!off||!privateCount;$('discoverSearch').disabled=!off;$('personalCancel').hidden=!personalCheckRunning;$('personalCancel').disabled=!personalCheckRunning;$('personalChoose').disabled=lastStatus!=='OFF'||!backendReady||!personalCap||!privateCount||personalCheckRunning;savedButtons.forEach(function(b){b.disabled=!off});
  $('discoverPrev').disabled=!off||discoverOffset===0;$('discoverNext').disabled=!off||discoverEnd>=discoverTotal;
  discoverButtons.forEach(function(b){b.disabled=!off||privateCount>=32})
 }
