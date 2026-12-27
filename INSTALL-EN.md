@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.31 public alpha
+# NovaTunnel TV 0.9.32 public alpha
+
+## 0.9.32: VPN event journal
+
+Dedicated diagnostic journal with newest events first, UTC timestamps, and directional-key scrolling. Backend 0.9.30 remains unchanged.
 
 ## 0.9.31: internal reliability
 

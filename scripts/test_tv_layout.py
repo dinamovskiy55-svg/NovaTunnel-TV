@@ -18,7 +18,7 @@ window.PalmServiceBridge=function(){
     (a==="snapshot"||a==="__SNAPSHOT_COMMAND__")?"SNAPSHOT|"+window.novaStatus+"\n"+(window.novaStatus.startsWith("ON_IPV4 ")?"TRAFFIC|12000000|1000000":"TRAFFIC_ERROR"):
     a==="traffic"?"TRAFFIC|12000000|1000000":
     a==="diagnostics"?"Controller: 0.9.30\nDNS routes: 1 configured, 1 outside tunnel, 0 unknown":
-    a==="history"?"Test log":
+    a==="history"?Array.from({length:20},(_,i)=>"2026-12-27T18:"+String(i).padStart(2,"0")+":00Z | EVENT "+i+" | Test connection diagnostics "+("long diagnostic observation ").repeat(10)).join("\n"):
     a==="discover-add "+id2?"DISCOVERY|ADDED":
     a==="discover-search"||a.indexOf("discover-list ")===0?
     "DISCOVERY|OK\nDISCOVERYCOUNTRY|DE|1\nDISCOVERYPAGE|0|1|1\nDISCOVERYROW|"+id2+"|DE|trojan|NEW|0|0":
@@ -90,6 +90,18 @@ with sync_playwright() as pw:
   page.locator("#tabAdvanced").click()
   assert not page.locator("#pageSafety").is_visible()
   fit("#toolsPanel")
+  page.locator("#history").click()
+  page.wait_for_function("document.getElementById('historyText').textContent.includes('EVENT 19')")
+  assert page.locator("#journalPanel").is_visible()
+  assert "EVENT 19 | Test connection diagnostics" in page.locator("#historyText").inner_text().splitlines()[0]
+  assert page.evaluate("document.activeElement.id")== "historyText"
+  assert page.locator("#historyText").evaluate("(e)=>e.scrollHeight>e.clientHeight")
+  page.keyboard.press("ArrowDown")
+  assert page.locator("#historyText").evaluate("(e)=>e.scrollTop")>0
+  assert page.evaluate("document.activeElement.id")== "historyText"
+  page.keyboard.press("Escape")
+  assert not page.locator("#journalPanel").is_visible()
+  assert page.locator("#toolsPanel").is_visible()
   page.locator("#tabSafety").click()
   page.locator("#guardPref").click()
   assert "вкл." in page.locator("#guardPref").inner_text()

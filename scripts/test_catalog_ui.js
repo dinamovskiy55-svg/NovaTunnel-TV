@@ -23,6 +23,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
  else if(action==='diagnostics'){out='Controller: 0.9.30\nAvailable RAM: 384 MiB';}
+ else if(action==='history'){out=Array.from({length:20},(_,i)=>'2026-12-27T18:'+String(i).padStart(2,'0')+':00Z | EVENT '+i).join('\n');}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -281,3 +282,12 @@ for(let i=0;i<10;i++)snap.step(500);assert.ok(snap.calls.filter(x=>x==='snapshot
 snap.setPhase('OFF');snap.step(500);assert.equal(snap.elements.state.textContent,'Отключено');
 let repair=scenario('00|0\nUA|5','UPGRADE_RECOVERY_REQUIRED');assert.equal(repair.elements.upgrade.disabled,false);assert.equal(repair.elements.upgrade.hidden,false);assert.equal(repair.elements.long.disabled,true);assert.match(repair.elements.upgrade.textContent,/Восстановить/);repair.elements.upgrade.onclick();repair.step();assert.ok(repair.calls.includes('upgrade-bundled'));
 console.log('Single combined active snapshot, immediate status transition and repair button verified');
+
+let logs=scenario('00|0\nUA|5');logs.elements.tools.onclick();logs.elements.tabAdvanced.onclick();logs.elements.history.onclick();logs.step();
+assert.equal(logs.elements.journalPanel.hidden,false);assert.equal(logs.doc.activeElement,logs.elements.historyText);
+assert.match(logs.elements.historyText.textContent,/EVENT 19[\s\S]*EVENT 0/);
+logs.elements.historyText.scrollHeight=600;logs.elements.historyText.clientHeight=200;logs.elements.historyText.scrollTop=0;
+assert.ok(logs.key(40));assert.ok(logs.elements.historyText.scrollTop>0);assert.equal(logs.doc.activeElement,logs.elements.historyText);
+assert.ok(logs.key(38));assert.equal(logs.elements.historyText.scrollTop,0);
+logs.key(461);assert.equal(logs.elements.journalPanel.hidden,true);assert.equal(logs.elements.toolsPanel.hidden,false);assert.equal(logs.doc.activeElement,logs.elements.history);
+console.log('Dedicated newest-first journal, arrow scrolling and Back verified');
