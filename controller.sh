@@ -86,10 +86,11 @@ discover-search|discover-list|discover-add)
   # Only the explicit, fixed public HTTPS source; never scan arbitrary hosts.
   # A separate cache cannot overwrite the main or personal catalog.
   if [ "$1" = discover-list ]; then
-    [ "$#" = 2 ] || { echo 'DISCOVERY|FAILED'; exit 0; }
+    { [ "$#" = 2 ] || [ "$#" = 5 ]; } || { echo 'DISCOVERY|FAILED'; exit 0; }
     case "$2" in ''|*[!0-9]*) echo 'DISCOVERY|FAILED'; exit 0;; esac
-    [ "$2" -le 384 ] && [ -s "$BASE/discovery.json" ] || { echo 'DISCOVERY|EMPTY'; exit 0; }
-    "$BASE/catalog-tool" discovery-list "$BASE/discovery.json" "$BASE/personal.json" "$BASE/health-v2.tsv" "$2" || echo 'DISCOVERY|FAILED'
+    [ "$2" -le 768 ] && [ -s "$BASE/discovery.json" ] || { echo 'DISCOVERY|EMPTY'; exit 0; }
+    shift
+    "$BASE/catalog-tool" discovery-list "$BASE/discovery.json" "$BASE/personal.json" "$BASE/health-v2.tsv" "$@" || echo 'DISCOVERY|FAILED'
     exit 0
   fi
   mkdir "$RUN" 2>/dev/null || { echo 'DISCOVERY|BUSY'; exit 0; }
