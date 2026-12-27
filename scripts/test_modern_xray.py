@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as temp:
     with zipfile.ZipFile(archive) as z: xray.write_bytes(z.read("xray"))
     xray.chmod(0o700)
     tool=d/"catalog-tool"
-    subprocess.run(["go","build","-o",str(tool),"main.go","health.go","engine.go"],cwd="catalog",check=True)
+    subprocess.run(["go","build","-o",str(tool),"main.go","health.go","engine.go","power.go"],cwd="catalog",check=True)
     links=d/"links"; cat=d/"countries.json"; run=d/"run"; run.mkdir()
     prefix="vless://11111111-2222-4333-8444-555555555555@example.com:443?security=tls&type="
     entries=[prefix+"tcp",prefix+"ws&path=%2Fx",prefix+"grpc&serviceName=example",prefix+"httpupgrade&path=%2Fx",prefix+"xhttp&mode=auto&path=%2Fx","trojan://test-password@example.com:443?security=tls&type=tcp",prefix.replace("security=tls","security=reality")+"tcp&pbk="+"A"*43+"&sid=abcdef&sni=example.com"]
