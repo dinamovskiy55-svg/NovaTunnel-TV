@@ -46,3 +46,6 @@ r=request('start-protected UA');pending(null,'STARTING');
 assert.equal(r[0].returnValue,true);
 assert.equal(request('start-protected UA;id')[0].notExecuted,true);
 console.log('Measurement stop/cancel priority and restricted protected start passed');
+r=request('scan ZZ personal-auto');assert.deepEqual(calls[calls.length-1].args,['/var/lib/novatunnel-tv/controller.sh','scan','ZZ','personal-auto']);pending(null,'SCANNING ZZ 0 0');assert.equal(r[0].stdoutString,'SCANNING ZZ 0 0');
+assert.equal(request('scan ZZ personal-auto;id')[0].notExecuted,true);
+console.log('Restricted automatic personal scan action verified');

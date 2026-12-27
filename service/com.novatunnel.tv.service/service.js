@@ -9,7 +9,7 @@ var setup=path.join(__dirname,'setup_launch.sh'),upgrade=path.join(__dirname,'up
 function allowed(a){
  if(typeof a!=='string'||a.length>16432||/[\r\n]/.test(a))return false;
  return /^(catalog|status|stop|traffic|diagnostics|history|setup-bundled|upgrade-bundled|next|refresh-list|refresh-live|refresh-live-status|subscription-status|personal-clear|discover-search|cancel-measure)$/.test(a)||
- /^((?:start-long|start-protected) (?:00|[A-Z]{2})(?: [a-f0-9]{10})?|health [A-Z]{2}(?: [0-9]{1,5})?|scan [A-Z]{2}(?: personal| discovery)?|prune [A-Z]{2}|speed (?:quick|full)|net-test (?:latency|upload)|discover-list [0-9]{1,3}(?: (?:ALL|[A-Z]{2}) (?:ALL|OK) (?:COUNTRY|QUALITY|LATENCY))?|(?:discover-add|personal-delete) [a-f0-9]{64})$/.test(a)||
+ /^((?:start-long|start-protected) (?:00|[A-Z]{2})(?: [a-f0-9]{10})?|health [A-Z]{2}(?: [0-9]{1,5})?|scan [A-Z]{2}(?: personal| personal-auto| discovery)?|prune [A-Z]{2}|speed (?:quick|full)|net-test (?:latency|upload)|discover-list [0-9]{1,3}(?: (?:ALL|[A-Z]{2}) (?:ALL|OK) (?:COUNTRY|QUALITY|LATENCY))?|(?:discover-add|personal-delete) [a-f0-9]{64})$/.test(a)||
  /^personal-import [0-9a-f]{2,16384}$/.test(a)||/^subscription-request [0-9a-f]{2,4096}$/.test(a);
 }
 service.register('request',function(message){

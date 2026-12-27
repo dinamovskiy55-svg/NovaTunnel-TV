@@ -68,9 +68,19 @@ func readQuality(health string,now int64)map[string]Quality{
  s:=bufio.NewScanner(io.LimitReader(f,4194304))
  for s.Scan(){v:=strings.Fields(s.Text());if len(v)!=7||!hexID.MatchString(v[0]){continue}
   at,e0:=strconv.ParseInt(v[1],10,64);rate,e1:=strconv.Atoi(v[5]);ms,e2:=strconv.Atoi(v[6])
-  if e0!=nil||e1!=nil||e2!=nil||at<=0||at>now||now-at>=healthTTL||rate<0||rate>100000||ms<0||ms>30000||!(v[2]=="--"||cc.MatchString(v[2]))||!(v[3]=="--"||cc.MatchString(v[3]))||!allowed(v[4],"NONE","GLOBAL","REGIONAL"){continue}
-  if v[4]=="NONE"&&(rate!=0||ms!=0)||v[4]=="GLOBAL"&&(rate==0||ms!=0)||v[4]=="REGIONAL"&&(rate==0||ms==0||v[2]=="--"){continue}
-  if at>=out[v[0]].At{out[v[0]]=Quality{at,v[2],v[3],v[4],rate,ms}}
+  if e0!=nil||e1!=nil||e2!=nil||at<=0||at>now||now-at>=healthTTL||rate<0||rate>100000||ms<0||ms>30000||!(v[2]=="--"||cc.MatchString(v[2]))||!(v[3]=="--"||cc.MatchString(v[3]))||!allowed(v[4],"NONE","KEEP","GLOBAL","REGIONAL"){continue}
+  if (v[4]=="NONE"||v[4]=="KEEP")&&(rate!=0||ms!=0)||v[4]=="GLOBAL"&&(rate==0||ms!=0)||v[4]=="REGIONAL"&&(rate==0||ms==0||v[2]=="--"){continue}
+  if at>=out[v[0]].At {
+   // KEEP is an availability-only confirmation. A prior fresh comparable
+   // speed remains valid for its original timestamp, never refreshed by KEEP.
+   if v[4]=="KEEP" {
+    old:=out[v[0]]
+    if old.Rate>0&&old.Country==v[2]&&v[2]!="--" {
+     if v[3]!="--"{old.Second=v[3]};out[v[0]]=old;continue
+    };v[4]="NONE"
+   }
+   out[v[0]]=Quality{at,v[2],v[3],v[4],rate,ms}
+  }
  };return out
 }
 func rankHistory(p []Profile,h map[string]Health,history map[string]History,prev string,now int64,qualities ...map[string]Quality){
@@ -157,8 +167,17 @@ func readScanSpeed(path string,now int64)map[string]SpeedResult{
  };return out
 }
 func healthBounds(total,offset int)(int,int){if offset>=total{offset=0};end:=offset+60;if end>total{end=total};return offset,end}
+const qualityLimit = 8
+func scanQualityIDs(p []Profile,ids []string,h map[string]Health,history map[string]History,now int64)[]string{
+ scanned:=map[string]bool{};for _,id:=range ids{if hexID.MatchString(id){scanned[id]=true}}
+ rows:=[]Profile{};seen:=map[string]bool{}
+ for _,x:=range p{if scanned[x.ID]&&!seen[x.ID]&&healthRank(h[x.ID],now)==0{seen[x.ID]=true;rows=append(rows,x)}}
+ rankHistory(rows,h,history,"",now)
+ out:=[]string{};for _,x:=range rows{if len(out)>=qualityLimit{break};out=append(out,x.ID)}
+ return out
+}
 func healthCommand(a []string){
- if len(a)<5||!cc.MatchString(a[3])||a[3]=="AA"||a[3]=="00"||(a[3]=="ZZ"&&!allowed(a[1],"health","scan-plan","scan-page")){fail()}
+ if len(a)<5||!cc.MatchString(a[3])||a[3]=="AA"||a[3]=="00"||(a[3]=="ZZ"&&!allowed(a[1],"health","scan-plan","scan-quality-plan","scan-page")){fail()}
  p:=read(a[2]);h,reasons:=readHealthWithReasons(a[4]);now:=time.Now().Unix()
  switch a[1]{
  case "health":
@@ -177,6 +196,11 @@ func healthCommand(a []string){
   for _,x:=range rows{if v,ok:=q[x.ID];ok{fmt.Printf("QUICK|%s|%d|%d|%d|%d\n",x.ID[:10],v.Reachable,v.MS,v.Hits,v.Tries)};if v,ok:=sp[x.ID];ok{fmt.Printf("RATE|%s|%d\n",x.ID[:10],v.Rate)}}
  case "scan-plan":
   if len(a)!=6{fail()};ids:=scanPlan(subset(p,a[3]),h,now);if len(ids)==0||len(ids)>20000{fail()};write(a[5],[]byte(strings.Join(ids,"\n")+"\n"));fmt.Println(len(ids))
+ case "scan-quality-plan":
+  if len(a)!=6{fail()}
+  b,e:=readCapped(filepath.Join(a[5],"scan-plan"),20000*65);if e!=nil{fail()}
+  ids:=scanQualityIDs(subset(p,a[3]),strings.Fields(string(b)),h,healthHistory(a[4],now),now)
+  write(filepath.Join(a[5],"scan-plan"),[]byte(strings.Join(ids,"\n")+"\n"));fmt.Println(len(ids))
  case "scan-page":
   if len(a)!=7{fail()};offset,e:=strconv.Atoi(a[6]);if e!=nil{fail()};b,e:=readCapped(filepath.Join(a[5],"scan-plan"),20000*65);if e!=nil{fail()};rows,ok:=scanPage(subset(p,a[3]),strings.Fields(string(b)),offset);if !ok{fail()};writeCandidates(rows,a[5]);fmt.Println(len(rows))
  case "scan-prepare":

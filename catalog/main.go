@@ -201,7 +201,7 @@ func main(){
  if s.Err()!=nil||len(p)==0{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>maxBytes{fail()};write(a[3],b);fmt.Println(len(p))
  case "list":
  m:=map[string]int{};if e:=walkProfiles(a[2],func(x Profile){m[x.Country]++});e!=nil{fail()};keys:=[]string{};for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("%s|%d\n",k,m[k])}
- case "health","scan-prepare","scan-plan","scan-page","prune":
+ case "health","scan-prepare","scan-plan","scan-quality-plan","scan-page","prune":
  healthCommand(a)
  case "standby-config":
  if len(a)!=4{fail()};b,e:=readCapped(a[2],128*1024);if e!=nil{fail()};var cfg M;if json.Unmarshal(b,&cfg)!=nil||!standbyConfig(cfg){fail()};b,e=json.Marshal(cfg);if e!=nil{fail()};write(a[3],b)

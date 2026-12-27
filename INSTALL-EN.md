@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.27 public alpha
+# NovaTunnel TV 0.9.28 public alpha
+
+## 0.9.28: discovery and VPN health
+
+Two-stage discovery: availability, independent HTTPS checks and country/IP proof, then speed measurements for up to eight confirmed candidates ranked by stability and latency. Automatic personal startup checks do not download speed test payloads; a manual check uses both stages. Wrong-country results are shown but cannot be added as the requested location until rechecked. Results refresh during scans. Active VPN monitoring every 60 seconds with 5-second retries; when Cloudflare is unavailable, the independent IPinfo fallback can only confirm the previously proven IP and country through both TUN and Xray. Mismatches cannot be overridden. Initial proof and route safeguards remain unchanged. Update bundled backend to 0.9.28 while disconnected.
 
 ## 0.9.27: rebuilt TV interface
 

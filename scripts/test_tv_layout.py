@@ -13,16 +13,16 @@ window.PalmServiceBridge=function(){
   if(a==="stop")window.novaStatus="OFF";
   if(a==="discover-add "+id2)window.novaSaved=2;
   var output=a==="catalog"||a==="__CATALOG_COMMAND__"?
-    "00|0\nUA|9\nDE|3\nHEALTH|1\nPERSONAL|1\nDISCOVERY|1\nSUBSCRIPTIONS|1\nPRIVATE|"+window.novaSaved+"\nPERSONALROW|"+id+"|UA|vless|OK|120|1700000000"+(window.novaSaved===2?"\nPERSONALROW|"+id2+"|DE|trojan|NEW|0|0":"")+"\nBACKEND|0.9.25":
+    "00|0\nUA|9\nDE|3\nHEALTH|1\nPERSONAL|1\nDISCOVERY|1\nSUBSCRIPTIONS|1\nPRIVATE|"+window.novaSaved+"\nPERSONALROW|"+id+"|UA|vless|OK|120|1700000000"+(window.novaSaved===2?"\nPERSONALROW|"+id2+"|DE|trojan|NEW|0|0":"")+"\nBACKEND|0.9.28":
     a==="status"||a==="__STATUS_COMMAND__"?window.novaStatus:
     a==="traffic"?"TRAFFIC|12000000|1000000":
-    a==="diagnostics"?"Controller: 0.9.25\nDNS routes: 1 configured, 1 outside tunnel, 0 unknown":
+    a==="diagnostics"?"Controller: 0.9.28\nDNS routes: 1 configured, 1 outside tunnel, 0 unknown":
     a==="history"?"Test log":
     a==="discover-add "+id2?"DISCOVERY|ADDED":
     a==="discover-search"||a.indexOf("discover-list ")===0?
     "DISCOVERY|OK\nDISCOVERYCOUNTRY|DE|1\nDISCOVERYPAGE|0|1|1\nDISCOVERYROW|"+id2+"|DE|trojan|NEW|0|0":
     a==="health UA"?"HEALTH|UA|1|0|0|0\nROW|0123456789|OK|120|3|3":
-    a==="scan ZZ personal"?"SCANNING ZZ 0 1":
+    (a==="scan ZZ personal"||a==="scan ZZ personal-auto")?"SCANNING ZZ 0 1":
     a==="stop"?"STOP_REQUESTED":"STARTING";
   setTimeout(()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:output})),5);
  };

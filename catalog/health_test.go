@@ -82,3 +82,22 @@ func TestMixedHealthyRecord(t *testing.T){
  if hist:=healthHistory(path,now)[id];hist.Good!=1||hist.Total!=1{t.Fatal(hist)}
  p:=[]Profile{{ID:"old"},{ID:id}};m:=map[string]Health{"old":{"OK",200,now,6,6},id:h};rankHistory(p,m,nil,"",now);if p[0].ID!=id{t.Fatal("mixed latency rank",p)}
 }
+
+func TestQualityShortlistAndAvailabilityKeep(t *testing.T) {
+ now:=int64(1000000); p:=[]Profile{};ids:=[]string{};h:=map[string]Health{};hist:=map[string]History{}
+ for i:=0;i<15;i++{id:=fmt.Sprintf("%064x",i);p=append(p,Profile{ID:id,Country:"UA"});ids=append(ids,id);h[id]=Health{"OK",100+i,now,3,3}}
+ h[ids[0]]=Health{"PARTIAL",1,now,6,6};h[ids[1]]=Health{"OK",1,now-healthTTL,3,3}
+ hist[ids[14]]=History{Good:5,Total:5}
+ shortlist:=scanQualityIDs(p,ids[0:14],h,hist,now)
+ if len(shortlist)!=8||shortlist[0]!=ids[2]{t.Fatal(shortlist)}
+ shortlist=scanQualityIDs(p,ids,h,hist,now);if len(shortlist)!=8||shortlist[0]!=ids[14]{t.Fatal(shortlist)}
+ for _,id:=range shortlist{if id==ids[0]||id==ids[1]{t.Fatal("unconfirmed",id)}}
+ dir:=t.TempDir();f:=filepath.Join(dir,"quality-v1.tsv");id:=ids[2]
+ data:=fmt.Sprintf("%s %d UA UA REGIONAL 800 200\n%s %d UA -- KEEP 0 0\n",id,now-3600,id,now)
+ if e:=os.WriteFile(f,[]byte(data),0600);e!=nil{t.Fatal(e)}
+ q:=readQuality(filepath.Join(dir,"health-v2.tsv"),now)[id];if q.Rate!=800||q.At!=now-3600||q.Scope!="REGIONAL"{t.Fatal(q)}
+ q=readQuality(filepath.Join(dir,"health-v2.tsv"),now+healthTTL-3599)[id];if q.Rate!=0||q.Scope!="NONE"{t.Fatal(q)}
+ data+=fmt.Sprintf("%s %d MX MX NONE 0 0\n",id,now+1)
+ if e:=os.WriteFile(f,[]byte(data),0600);e!=nil{t.Fatal(e)}
+ q=readQuality(filepath.Join(dir,"health-v2.tsv"),now+1)[id];if q.Rate!=0||q.Country!="MX"{t.Fatal(q)}
+}

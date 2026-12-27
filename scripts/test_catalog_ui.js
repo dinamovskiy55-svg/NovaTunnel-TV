@@ -14,7 +14,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);if(!isOwn)hbCalls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus--;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.25');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.28');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -22,7 +22,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.25\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.28\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -38,11 +38,12 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='net-test latency')out='LATENCY|180|120|240|3';
  else if(action==='health ZZ'){out='HEALTH|ZZ|0|0|0|1\nROW|0123456789|NEW|0|0|0';}
  else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|3|3|3|4\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6\nQUICK|012345678a|1|85|3|3\nRATE|012345678a|800';}
- else if(action==='scan ZZ personal'){out='SCANNING ZZ 0 1';phase='OFF';}
- else if(action==='discover-search'||action==='discover-list 0'||action==='discover-list 0 DE ALL COUNTRY'){out='DISCOVERY|OK\nDISCOVERYCOUNTRY|DE|1\nDISCOVERYPAGE|0|1|1\nDISCOVERYROW|'+('a'.repeat(64))+'|DE|vless|PARTIAL|168|1700000000|GEO|2|3|NL|NL|NONE|0|0';}
- else if(action==='discover-add '+('a'.repeat(64))){out='DISCOVERY|ADDED';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5\nPERSONALROW|'+('a'.repeat(64))+'|DE|vless|NEW|0|0';}
- else if(action==='personal-delete '+('a'.repeat(64))){out='PERSONAL|OK';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5';}
+ else if((action==='scan ZZ personal'||action==='scan ZZ personal-auto')){out='SCANNING ZZ 0 1';phase='OFF';}
+ else if(action==='discover-search'||action==='discover-list 0'||action==='discover-list 0 DE ALL COUNTRY'){out='DISCOVERY|OK\nDISCOVERYCOUNTRY|DE|2\nDISCOVERYPAGE|0|2|2\nDISCOVERYROW|'+('a'.repeat(64))+'|DE|vless|PARTIAL|168|1700000000|GEO|2|3|NL|NL|NONE|0|0\nDISCOVERYROW|'+('b'.repeat(64))+'|DE|trojan|OK|120|1700000000|OK|3|3|DE|--|NONE|0|0';}
+ else if(action==='discover-add '+('b'.repeat(64))){out='DISCOVERY|ADDED';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5\nPERSONALROW|'+('b'.repeat(64))+'|DE|trojan|OK|120|1700000000|OK|3|3|DE|--|NONE|0|0';}
+ else if(action==='personal-delete '+('b'.repeat(64))){out='PERSONAL|OK';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
+ else if(action==='scan DE discovery'){out='SCANNING DE 0 2';phase='QUALITYSCAN DE 0 1';}
  else if(action==='prune UA'){out='PRUNED 1';phase='OFF';}
  else if(action==='stop'){out='STOP_REQUESTED';phase='OFF';}
  else throw Error(action);
@@ -60,7 +61,7 @@ s=scenario('00|0','ON_IPV4 U32 DE FRA 104.28.1.1 00');assert.deepEqual(s.calls,[
 s=scenario('00|0','OFF','ERROR: list download or parse failed');s.step();s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.equal(s.elements.state.textContent,'Ошибка');
 s=scenario('00|0\nUA|5');s.connect();assert.ok(s.calls.includes('start-long 00'));s.step();assert.equal(s.elements.state.textContent,'Подключено');assert.equal(s.elements.detail.textContent,'');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');assert.equal(s.elements.long.disabled,false);
 s=scenario('00|0\nHEALTH|1\nUA|3');assert.equal(s.elements.browseHealth.disabled,false);s.elements.browseHealth.onclick();s.step();assert.match(s.elements.healthSummary.textContent,/Рабочие: 1 · сомнительные: 1 · недоступные: 1/);s.elements.filterPartial.onclick();assert.equal(s.elements.filterPartial.className,'filterActive');s.elements.scan.onclick();s.step();assert.ok(s.calls.includes('scan UA'));assert.equal(s.elements.prune.disabled,true);s.step();assert.equal(s.elements.prune.disabled,false);s.elements.prune.onclick();assert.equal(s.elements.healthRows.children.length,3);s.elements.prune.onclick();assert.equal(s.elements.healthRows.children.length,4);assert.ok(!s.calls.includes('prune UA'));
-s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00');s.setPhase('DEGRADED 1 3');s.step();assert.equal(s.elements.state.textContent,'Нестабильное соединение');assert.equal(s.elements.publicIP.textContent,'—');assert.equal(s.elements.stop.disabled,false);s.setPhase('RECONNECTING 2 3');s.step();assert.equal(s.elements.state.textContent,'Переподключение…');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');
+s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00');s.setPhase('DEGRADED 1 3');s.step();assert.equal(s.elements.state.textContent,'Проверяем соединение');assert.equal(s.elements.publicIP.textContent,'—');assert.equal(s.elements.stop.disabled,false);s.setPhase('RECONNECTING 2 3');s.step();assert.equal(s.elements.state.textContent,'Переподключение…');assert.equal(s.elements.long.disabled,true);s.disconnect();s.step();assert.equal(s.elements.state.textContent,'Отключено');
 s=scenario('00|0\nUA|5','OFF','OFF',true);assert.equal(s.elements.long.disabled,true);assert.equal(s.elements.upgrade.disabled,false);s.elements.upgrade.onclick();s.step();assert.ok(s.calls.includes('upgrade-bundled'));assert.equal(s.elements.long.disabled,false);assert.equal(s.elements.upgrade.hidden,true);assert.match(s.elements.upgradeNote.textContent,/Компоненты обновлены/);
 s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00','OFF',true);assert.equal(s.elements.upgrade.disabled,true);
 s=scenario('00|0\nHEALTH|1\nUA|4');s.elements.browseHealth.onclick();s.step();assert.equal(s.elements.healthRows.children.length,4);s.elements.healthRows.children[0].onclick();assert.match(s.elements.manualChoice.textContent,/0123456789/);s.connect();assert.ok(s.calls.includes('start-long UA 0123456789'));s.step();assert.match(s.elements.subtitle.textContent,/0123456789/);s.disconnect();s.step();s.elements.browseHealth.onclick();s.step();assert.ok(!s.calls.includes('start-long UA'));
@@ -151,13 +152,13 @@ console.log('Country-only auto selection, migration and missing country checks p
 
 let discovery=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');
 discovery.elements.server.onclick();discovery.elements.tabSavedServers.onclick();assert.equal(discovery.elements.publicServersView.hidden,true);assert.equal(discovery.elements.savedServersView.hidden,false);
-discovery.elements.tabDiscovery.onclick();discovery.step(500);discovery.elements.discoverSearch.onclick();discovery.step(500);assert.ok(discovery.calls.includes('discover-search'));assert.equal(discovery.elements.discoverRows.children.length,1);assert.match(discovery.elements.discoverRows.children[0].textContent,/страна выхода не совпадает/);assert.match(discovery.elements.discoverRows.children[0].textContent,/2\/3/);assert.match(discovery.elements.discoverRows.children[0].textContent,/выход/);assert.equal(discovery.elements.discoverRows.children[0].className,'serverGEO');
-discovery.elements.discoverRows.children[0].onclick();discovery.step(500);assert.ok(discovery.calls.includes('discover-add '+('a'.repeat(64))));assert.match(discovery.elements.personalSummary.textContent,/1 из 32/);
-discovery.elements.tabSavedServers.onclick();let del=discovery.elements.personalRows.children[0].children[1];del.onclick();assert.equal(del.textContent,'Подтвердить');assert.ok(!discovery.calls.includes('personal-delete '+('a'.repeat(64))));del.onclick();discovery.step(500);assert.ok(discovery.calls.includes('personal-delete '+('a'.repeat(64))));assert.match(discovery.elements.personalSummary.textContent,/0 из 32/);discovery.elements.tabPublicServers.onclick();assert.equal(discovery.elements.savedServersView.hidden,true);assert.equal(discovery.elements.publicServersView.hidden,false);
+discovery.elements.tabDiscovery.onclick();discovery.step(500);discovery.elements.discoverSearch.onclick();discovery.step(500);assert.ok(discovery.calls.includes('discover-search'));assert.equal(discovery.elements.discoverRows.children.length,2);assert.match(discovery.elements.discoverRows.children[0].textContent,/страна выхода не совпадает/);assert.match(discovery.elements.discoverRows.children[0].textContent,/2\/3/);assert.match(discovery.elements.discoverRows.children[0].textContent,/выход/);assert.match(discovery.elements.discoverRows.children[0].className,/serverGEO/);assert.equal(discovery.elements.discoverRows.children[0].disabled,true);assert.equal(discovery.elements.discoverRows.children[1].disabled,false);
+discovery.elements.discoverRows.children[0].onclick();assert.ok(!discovery.calls.includes('discover-add '+('a'.repeat(64))));discovery.elements.discoverRows.children[1].onclick();discovery.step(500);assert.ok(discovery.calls.includes('discover-add '+('b'.repeat(64))));assert.match(discovery.elements.personalSummary.textContent,/1 из 32/);
+discovery.elements.tabSavedServers.onclick();let del=discovery.elements.personalRows.children[0].children[1];del.onclick();assert.equal(del.textContent,'Подтвердить');assert.ok(!discovery.calls.includes('personal-delete '+('b'.repeat(64))));del.onclick();discovery.step(500);assert.ok(discovery.calls.includes('personal-delete '+('b'.repeat(64))));assert.match(discovery.elements.personalSummary.textContent,/0 из 32/);discovery.elements.tabPublicServers.onclick();assert.equal(discovery.elements.savedServersView.hidden,true);assert.equal(discovery.elements.publicServersView.hidden,false);
 let check=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5');
-check.step(2000);assert.ok(check.calls.includes('scan ZZ personal'));check.step(2000);check.step(2000);assert.equal(check.calls.filter(x=>x==='scan ZZ personal').length,1);
+check.step(2000);assert.ok(check.calls.includes('scan ZZ personal-auto'));check.step(2000);check.step(2000);assert.equal(check.calls.filter(x=>x==='scan ZZ personal-auto').length,1);
 let connectedCheck=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
-connectedCheck.step(2000);assert.ok(!connectedCheck.calls.includes('scan ZZ personal'));
+connectedCheck.step(2000);assert.ok(!connectedCheck.calls.includes('scan ZZ personal-auto'));
 console.log('Discovery and personal startup check tests passed');
 
 let recover=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789','OFF',false,false,{'nova-automation':'{"liveTraffic":false}'});
@@ -247,3 +248,17 @@ hub.elements.tabDiscovery.onclick();assert.equal(hub.elements.savedServersView.h
 hub.key(461);assert.equal(hub.elements.countryPanel.hidden,true);
 let replaceTest=scenario('00|0\nUA|5\nPERSONAL|1\nPRIVATE|1');replaceTest.elements.personalLinks.value='vless://example#🇺🇦';replaceTest.elements.personalSave.onclick();assert.match(replaceTest.elements.personalSave.textContent,/Подтвердить/);assert.ok(!replaceTest.calls.some(x=>x.startsWith('personal-import ')));replaceTest.elements.personalSave.onclick();replaceTest.step();assert.ok(replaceTest.calls.some(x=>x.startsWith('personal-import ')));
 console.log('Server hub view isolation, import navigation, permission gates and explicit replacement confirmed');
+
+let proofUi=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
+proofUi.elements.openStats.onclick();proofUi.step(0);proofUi.step(1000);proofUi.setTraffic('TRAFFIC|14000000|1100000');proofUi.step(1000);
+assert.notEqual(proofUi.elements.statsAverage.textContent,'—');
+proofUi.setPhase('CHECKING');proofUi.step(2000);assert.notEqual(proofUi.elements.statsAverage.textContent,'—');assert.equal(proofUi.elements.state.textContent,'Контроль VPN…');
+proofUi.setPhase('DEGRADED 2 3');proofUi.step(2000);assert.notEqual(proofUi.elements.statsAverage.textContent,'—');
+proofUi.setPhase('ON_IPV4 U40 UA KBP 203.0.113.1 UA 0123456789');proofUi.step(2000);assert.notEqual(proofUi.elements.statsAverage.textContent,'—');
+proofUi.setPhase('OFF');proofUi.step(2000);assert.equal(proofUi.elements.statsAverage.textContent,'—');
+console.log('Periodic proof preserves graph, restores only verified session and clears real disconnect');
+
+let twoPhase=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');twoPhase.elements.server.onclick();twoPhase.elements.tabDiscovery.onclick();twoPhase.step(500);twoPhase.elements.discoverCountry.onclick();twoPhase.elements.discoverCountryRows.children[1].onclick();twoPhase.step(500);
+twoPhase.elements.discoverCheck.onclick();twoPhase.step(3000);assert.ok(twoPhase.calls.includes('scan DE discovery'));assert.match(twoPhase.elements.discoverNote.textContent,/Этап 2\/2/);assert.equal(twoPhase.elements.discoveryProgress.hidden,false);
+twoPhase.setPhase('OFF');twoPhase.step(2000);assert.match(twoPhase.elements.discoverNote.textContent,/Проверка завершена/);assert.equal(twoPhase.elements.discoveryProgress.hidden,true);
+console.log('Discovery two-stage progress, live refresh and completion status verified');

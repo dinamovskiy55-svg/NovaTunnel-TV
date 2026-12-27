@@ -23,6 +23,7 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self.classify(3,3,1,0,0,0,"20 40 60"),"OK 40")
         self.assertEqual(self.classify(6,6,2,0,1,1,"10 30 100 200 500 900"),"OK 150")
         self.assertEqual(self.classify(4,6,2,0,1,0,"10 100 300 500"),"PARTIAL 200")
+        self.assertEqual(self.classify(5,6,1,0,1,1,"10 20 30 40 50"),"OK 30")
 
     def test_uncertain(self):
         self.assertEqual(self.classify(2,6,1,0,1,1,"50 150"),"PARTIAL 100")

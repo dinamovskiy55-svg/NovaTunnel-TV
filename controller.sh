@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.25: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.28: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -132,11 +132,11 @@ route_report() {
 
 case "${1:-status}" in
 version)
-  echo 0.9.25
+  echo 0.9.28
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.25'
+  echo 'BACKEND|0.9.28'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -212,7 +212,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.25\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.28\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -268,9 +268,9 @@ health)
 scan)
   SLOT="${2:-}"
   SCAN_MODE="${3:-mixed}"
-  case "$SCAN_MODE" in mixed|quick|speed|full|personal|discovery) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
+  case "$SCAN_MODE" in mixed|quick|speed|full|personal|personal-auto|discovery) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
-  if [ "$SCAN_MODE" = discovery ]; then [ "$SLOT" != ZZ ] && [ -s "$BASE/discovery.json" ] || { echo "ERROR: discovery catalog missing or country not selected"; exit 0; }; elif [ "$SLOT" = ZZ ]; then [ "$SCAN_MODE" = personal ] && [ -s "$BASE/personal.json" ] || { echo "ERROR: personal catalog missing"; exit 0; }; else [ "$SCAN_MODE" != personal ] && [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }; fi
+  if [ "$SCAN_MODE" = discovery ]; then [ "$SLOT" != ZZ ] && [ -s "$BASE/discovery.json" ] || { echo "ERROR: discovery catalog missing or country not selected"; exit 0; }; elif [ "$SLOT" = ZZ ]; then { [ "$SCAN_MODE" = personal ] || [ "$SCAN_MODE" = personal-auto ]; } && [ -s "$BASE/personal.json" ] || { echo "ERROR: personal catalog missing"; exit 0; }; else [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != personal-auto ] && [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
   say "SCANNING $SLOT 0 0"
   nohup /bin/sh "$SELF" scan-worker "$SLOT" "$SCAN_MODE" </dev/null > "$RUN/worker.log" 2>&1 &
@@ -283,9 +283,9 @@ scan-worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${2:-}"
   SCAN_MODE="${3:-mixed}"
-  case "$SCAN_MODE" in mixed|quick|speed|full|personal|discovery) ;; *) exit 1;; esac
+  case "$SCAN_MODE" in mixed|quick|speed|full|personal|personal-auto|discovery) ;; *) exit 1;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || exit 1
-  if [ "$SLOT" = ZZ ]; then [ "$SCAN_MODE" = personal ] || exit 1; else [ "$SCAN_MODE" != personal ] || exit 1; fi
+  if [ "$SLOT" = ZZ ]; then { [ "$SCAN_MODE" = personal ] || [ "$SCAN_MODE" = personal-auto ]; } || exit 1; else [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != personal-auto ] || exit 1; fi
   printf '%s\n' "$$" > "$RUN/pid" ;;
 subscription-request)
   [ "$#" = 2 ] || { echo 'SUB|INVALID'; exit 0; }
@@ -1117,22 +1117,12 @@ EOF
         elif [ "$PROBE_LOC" != "$WANT" ]; then GEO_MISMATCH=1
         else ROUND_GEO=1; fi
         check_stop
-        second_geo "$ROUND_IP" || true
+        if [ "$ROUND_GEO" != 1 ]; then second_geo "$ROUND_IP" || true; fi
       fi
       TRIES=$((TRIES+2))
       web_probes 18792
       HITS=$((HITS+WEB_COUNT)); TIMES="$TIMES $WEB_TIMES"
       if [ "$WEB_COUNT" -eq 2 ]; then ROUND_WEB=1; fi
-      if [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ] && [ "$GEO_CONFLICT" = 0 ]; then
-        check_stop
-        SPEED_TRIED=1
-        RATE=0; REGION_MS=0; RATE_SCOPE=NONE
-        if ! measure_region_speed; then
-          RATE=0; REGION_MS=0
-          if measure_scan_speed; then RATE_SCOPE=GLOBAL; else RATE=0; fi
-        fi
-        check_stop
-      fi
       if ! kill -0 "$X" 2>/dev/null; then LOCAL_ERROR=1; fi
     else
       LOCAL_ERROR=1
@@ -1145,7 +1135,7 @@ EOF
   }
   classify_scan() {
     RESULT=PARTIAL
-    if [ "$LOCAL_ERROR" -eq 0 ] && [ "${GEO_MISMATCH:-0}" -eq 0 ] && [ "${SAME_IP:-0}" -eq 0 ] && [ "${GEO_CONFLICT:-0}" -eq 0 ] && { { [ "$GOOD_ROUNDS" -eq 2 ] && [ "$HITS" -ge 5 ] && [ "$TRIES" -eq 6 ]; } || { [ "$GOOD_ROUNDS" -eq 1 ] && [ "$HITS" -eq 3 ] && [ "$TRIES" -eq 3 ]; }; }; then
+    if [ "$LOCAL_ERROR" -eq 0 ] && [ "${GEO_MISMATCH:-0}" -eq 0 ] && [ "${SAME_IP:-0}" -eq 0 ] && [ "${GEO_CONFLICT:-0}" -eq 0 ] && { { [ "$GOOD_ROUNDS" -ge 1 ] && [ "$HITS" -ge 5 ] && [ "$TRIES" -eq 6 ]; } || { [ "$GOOD_ROUNDS" -eq 1 ] && [ "$HITS" -eq 3 ] && [ "$TRIES" -eq 3 ]; }; }; then
       RESULT=OK
     elif [ "$HITS" -eq 0 ] && [ "$TRIES" -eq 6 ] && [ "$LOCAL_ERROR" -eq 0 ] && [ "$BEFORE" = 1 ] && [ "$AFTER" = 1 ]; then
       RESULT=FAIL
@@ -1180,7 +1170,7 @@ EOF
     # Healthy servers have three successful requests including country proof.
     # Retry only doubtful ones; verify all reference endpoints on either
     # side of the retry before declaring a zero-response candidate unavailable.
-    if [ "$GOOD_ROUNDS" -ne 1 ] || [ "$HITS" -ne 3 ] || [ "$LOCAL_ERROR" -ne 0 ]; then
+    if [ "$GOOD_ROUNDS" -ne 1 ] || [ "$HITS" -ne 3 ] || [ "$LOCAL_ERROR" -ne 0 ] || [ "$GEO_CONFLICT" -ne 0 ]; then
       if reference_all; then BEFORE=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
       probe_round || LOCAL_ERROR=1
       check_stop
@@ -1208,14 +1198,90 @@ EOF
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
     cap_logs
     printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
-    printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"
-    printf '%s %s %s %s %s %s %s\n' "$ID" "$AT" "$ACTUAL_LOC" "$SECOND_LOC" "$RATE_SCOPE" "$RATE" "$REGION_MS" >> "$BASE/quality-v1.tsv" || die "cannot save quality result"
+    # Availability and quality are separate. A confirmed fresh check may retain
+    # a recent speed sample, but mismatch/failure invalidates that sample.
+    if [ "$RESULT" = OK ]; then
+      RATE_SCOPE=KEEP
+    else
+      RATE_SCOPE=NONE
+      printf '%s %s 0\n' "$ID" "$AT" >> "$BASE/scan-speed.tsv" || die "cannot invalidate speed result"
+    fi
+    printf '%s %s %s %s %s 0 0\n' "$ID" "$AT" "$ACTUAL_LOC" "$SECOND_LOC" "$RATE_SCOPE" >> "$BASE/quality-v1.tsv" || die "cannot save quality result"
     cap_scan_logs
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"
     done
     [ "$DONE" -eq "$EXPECT" ] || die "scan page incomplete"
   done
+  # Only manually requested scans measure the best eight.
+  # Automatic startup availability checks never download speed files.
+  if [ "$SCAN_MODE" != personal-auto ] && [ "$SCAN_MODE" != quick ]; then
+    check_stop
+    QUALITY_TOTAL=$("$BASE/catalog-tool" scan-quality-plan "$SCAN_LIST" "$SLOT" "$BASE/health-v2.tsv" "$RUN") || die "cannot prepare quality plan"
+    case "$QUALITY_TOTAL" in ''|*[!0-9]*) die "invalid quality count";; esac
+    [ "$QUALITY_TOTAL" -le 8 ] || die "invalid quality count"
+    if [ "$QUALITY_TOTAL" -gt 0 ]; then
+      rm -f "$RUN"/candidate-*.json "$RUN"/candidate-*.meta
+      PAGE=$("$BASE/catalog-tool" scan-page "$SCAN_LIST" "$SLOT" "$BASE/health-v2.tsv" "$RUN" 0) || die "cannot prepare quality page"
+      [ "$PAGE" = "$QUALITY_TOTAL" ] || die "quality page mismatch"
+      QDONE=0
+      say "QUALITYSCAN $SLOT $QDONE $QUALITY_TOTAL"
+      for C in "$RUN"/candidate-*.json; do
+        check_stop
+        [ -s "$C" ] || die "missing quality candidate"
+        read -r WANT ID < "${C%.json}.meta" || die "invalid quality candidate"
+        valid_slot "$WANT" && [ "$WANT" != 00 ] && [ "$WANT" != AA ] && [ "$WANT" != ZZ ] && { [ "$SLOT" = ZZ ] || [ "$WANT" = "$SLOT" ]; } || die "invalid quality country"
+        printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid quality identifier"
+        entry_probe || die "WARP entry lost; speed test interrupted"
+        RATE=0; REGION_MS=0; RATE_SCOPE=NONE; ACTUAL_LOC=--; SECOND_LOC=--; GEO_CONFLICT=0; QIP=""; Q_SAME=0
+        if ./xray run -test -c "$C" > xray.log 2>&1; then
+          ./xray run -c "$C" >> xray.log 2>&1 &
+          X=$!
+          if proxy_ready "$X" 4968; then
+            check_stop
+            D=$(fetch_probe 18792 "$TRACE") || D=""
+            if read_probe "$D" && [ "$CODE" = 200 ] && trace_fields "$D"; then
+              ACTUAL_LOC="$PROBE_LOC"; QIP="$PROBE_IP"
+              [ "$QIP" != "$ENTRY" ] || Q_SAME=1
+              if [ "$QIP" != "$ENTRY" ] && [ "$ACTUAL_LOC" = "$WANT" ]; then
+                second_geo "$QIP" || true
+                if [ "$GEO_CONFLICT" = 0 ]; then
+                  if ! measure_region_speed; then
+                    RATE=0; REGION_MS=0
+                    if measure_scan_speed; then RATE_SCOPE=GLOBAL; else RATE=0; fi
+                  fi
+                fi
+              fi
+            fi
+          fi
+          kill "$X" 2>/dev/null || true
+          wait "$X" 2>/dev/null || true
+          X=""
+        fi
+        check_stop
+        [ "$(network_path)" = "$NET" ] || die "local network changed; speed test interrupted"
+        entry_probe || die "WARP entry lost; speed test interrupted"
+        AT=$(date +%s)
+        case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
+        # A speed failure must never mark availability failed. But a verified
+        # country mismatch in stage two invalidates the previously good result.
+        if [ "$ACTUAL_LOC" != -- ] && { [ "$ACTUAL_LOC" != "$WANT" ] || [ "$Q_SAME" = 1 ] || [ "$GEO_CONFLICT" = 1 ]; }; then
+          QREASON=GEO
+          [ "$Q_SAME" = 0 ] || QREASON=SAME_IP
+          [ "$GEO_CONFLICT" = 0 ] || QREASON=GEO_CONFLICT
+          printf '%s PARTIAL 0 %s 0 0 %s\n' "$ID" "$AT" "$QREASON" >> "$BASE/health-v2.tsv" || die "cannot save changed country"
+          RATE=0; REGION_MS=0; RATE_SCOPE=NONE
+        fi
+        printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"
+        [ "$ACTUAL_LOC" != -- ] || ACTUAL_LOC="$WANT"
+        printf '%s %s %s %s %s %s %s\n' "$ID" "$AT" "$ACTUAL_LOC" "$SECOND_LOC" "$RATE_SCOPE" "$RATE" "$REGION_MS" >> "$BASE/quality-v1.tsv" || die "cannot save quality result"
+        cap_scan_logs
+        QDONE=$((QDONE+1))
+        say "QUALITYSCAN $SLOT $QDONE $QUALITY_TOTAL"
+      done
+      [ "$QDONE" = "$QUALITY_TOTAL" ] || die "quality page incomplete"
+    fi
+  fi
   exit 0
 fi
 # WARP-only, optional explicit pin, or a bounded ranked batch for the chosen country.
@@ -1336,11 +1402,14 @@ R2=1
 ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route proof failed"
 # HTTPS proof checks IPv4 routing and reports only validated public metadata.
 prove() {
+  PROOF_UNAVAILABLE=1
   DATA=$(curl -q -4fsS --proto '=https' --noproxy '*' --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
   NEW_LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
   NEW_COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}$' | head -n 1 | cut -d= -f2)
   NEW_PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
   [ -n "$NEW_PUB" ] || return 1
+  [ "$SLOT" = 00 ] || [ -n "$NEW_LOC" ] || return 1
+  PROOF_UNAVAILABLE=0
   if [ "$SLOT" = 00 ]; then
     printf '%s\n' "$DATA" | grep -q '^warp=on$' || return 1
   else
@@ -1360,6 +1429,36 @@ prove() {
     fi
   fi
   LOC="$NEW_LOC"; COLO="$NEW_COLO"; PUB="$NEW_PUB"
+  return 0
+}
+# IPinfo legacy endpoint is best effort and may return 429 at shared public IPs.
+# Never use it to create a fresh trust baseline or override an observed mismatch.
+monitor_info() {
+  MI_DATA=$(curl -q -4fsS --proto '=https' "$@" --connect-timeout 4 --max-time 6 --max-filesize 65536 https://ipinfo.io/json) || return 1
+  MI_IP=$(printf '%s\n' "$MI_DATA" | sed -n 's/^[[:space:]]*"ip":[[:space:]]*"\([0-9.]*\)".*$/\1/p' | head -n1)
+  MI_LOC=$(printf '%s\n' "$MI_DATA" | sed -n 's/^[[:space:]]*"country":[[:space:]]*"\([A-Z][A-Z]\)".*$/\1/p' | head -n1)
+  [ -n "$MI_LOC" ] && printf '%s\n' "$MI_IP" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+}
+monitor_prove() {
+  if prove; then
+    [ "${MONITOR_SOURCE:-primary}" = primary ] || journal "HEALTH_PRIMARY_RESTORED"
+    MONITOR_SOURCE=primary
+    return 0
+  fi
+  [ "$PROOF_UNAVAILABLE" = 1 ] || return 1
+  [ -n "${PUB:-}" ] && [ -n "${LOC:-}" ] || return 1
+  check_stop
+  monitor_info --noproxy '*' || return 1
+  [ "$MI_IP" = "$PUB" ] && [ "$MI_LOC" = "$LOC" ] || return 1
+  if [ "$SLOT" != 00 ]; then [ "$MI_LOC" = "$WANT" ] && [ "$MI_IP" != "$ENTRY" ] || return 1; fi
+  check_stop
+  monitor_info --noproxy "" --socks5-hostname 127.0.0.1:18792 || return 1
+  [ "$MI_IP" = "$PUB" ] && [ "$MI_LOC" = "$LOC" ] || return 1
+  [ "$(network_path)" = "$NET" ] || return 1
+  ip route get 1.1.1.1 | grep -q "dev $TUN" || return 1
+  ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || return 1
+  [ "${MONITOR_SOURCE:-primary}" = fallback ] || journal "HEALTH_FALLBACK_SAME_EXIT"
+  MONITOR_SOURCE=fallback
   return 0
 }
 uptime_s() { awk '{print int($1)}' /proc/uptime; }
@@ -1486,11 +1585,12 @@ switch_exit() {
   ip route get 1.1.1.1 | grep -q "dev $TUN" || return 1
   ip route get "$PEER" | grep -q "dev $IFACE" || return 1
   prove || return 1
+  MONITOR_SOURCE=primary
   record_exit
   SWITCH_NOW=$(uptime_s)
   case "$SWITCH_NOW" in ''|*[!0-9]*) return 1;; esac
   printf '%s\n' "$SWITCH_NOW" > "$RUN/healthy-since" || return 1
-  NEXT=$((SWITCH_NOW+30))
+  NEXT=$((SWITCH_NOW+60))
   MISSES=0
   journal "EXIT_SWITCH_OK $SLOT"
   return 0
@@ -1517,7 +1617,7 @@ BEGIN=$(uptime_s)
 case "$START_UPTIME:$BEGIN" in *[!0-9:]*|:*|*:) journal "CONNECTED $SLOT";; *) journal "CONNECTED $SLOT startup_seconds=$((BEGIN-START_UPTIME))";; esac
 case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
 if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
-NEXT=$((BEGIN+30))
+NEXT=$((BEGIN+60))
 MISSES=0
 SWITCH_COUNT=0; SWITCH_WINDOW="$BEGIN"
 while :; do
@@ -1549,11 +1649,10 @@ while :; do
   if [ "$NOW" -ge "$NEXT" ]; then
     cap_logs
     if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
-    if prove; then
+    if monitor_prove; then
       check_stop
       MISSES=0
-      PROBE_GAP=30
-      if [ "$LEASE" = 0 ] && [ "$ELAPSED" -ge 300 ]; then PROBE_GAP=45; fi
+      PROBE_GAP=60
       NEXT=$(($(uptime_s)+PROBE_GAP))
     else
       check_stop

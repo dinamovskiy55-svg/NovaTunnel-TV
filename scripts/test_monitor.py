@@ -109,4 +109,40 @@ echo not_ready
             self.assertIn("mtu: 1500",cfg)
             self.assertNotIn("tcp-buffer-size",cfg)
 
+
+    def test_independent_monitor_fallback(self):
+        func=SOURCE.split("monitor_info() {",1)[1].split("uptime_s() {",1)[0]
+        body="monitor_info() {"+func+"""
+SLOT=UA; WANT=UA; ENTRY=203.0.113.9; PUB=203.0.113.8; LOC=UA; TUN=novatvtest; PEER=192.0.2.1; IFACE=eth0; NET='192.0.2.254 eth0'; PRIMARY=unavailable; DIRECT=203.0.113.8; SOCKS=203.0.113.8; COUNTRY=UA; ROUTE=ok
+check_stop(){ :; }
+journal(){ :; }
+network_path(){ printf '%s\\n' "$NET"; }
+ip(){ [ "$ROUTE" = ok ] || return 1; if [ "$3" = 1.1.1.1 ]; then echo "dev $TUN"; else echo "dev $IFACE"; fi; }
+prove(){ PROOF_UNAVAILABLE=0; case "$PRIMARY" in ok) return 0;; mismatch) return 1;; *) PROOF_UNAVAILABLE=1;return 1;; esac; }
+curl(){
+ case "$*" in *--socks5-hostname*) x="$SOCKS";; *) x="$DIRECT";; esac
+ [ "$x" != fail ] || return 1
+ printf '{\\n  "ip": "%s",\\n  "country": "%s"\\n}\\n' "$x" "$COUNTRY"
+}
+monitor_prove
+[ "$MONITOR_SOURCE" = fallback ]
+PRIMARY=mismatch
+if monitor_prove; then exit 7; fi
+PRIMARY=unavailable; DIRECT=203.0.113.7
+if monitor_prove; then exit 8; fi
+DIRECT=203.0.113.8; SOCKS=203.0.113.7
+if monitor_prove; then exit 9; fi
+SOCKS=203.0.113.8; COUNTRY=MX
+if monitor_prove; then exit 10; fi
+COUNTRY=UA; ROUTE=bad
+if monitor_prove; then exit 11; fi
+ROUTE=ok; SLOT=00
+monitor_prove
+PRIMARY=ok; DIRECT=fail; SOCKS=fail
+monitor_prove
+[ "$MONITOR_SOURCE" = primary ]
+echo OK
+"""
+        self.assertEqual(self.shell(body),"OK")
+
 if __name__=="__main__": unittest.main()
