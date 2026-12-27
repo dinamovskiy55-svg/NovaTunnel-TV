@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.35 — release
+# NovaTunnel TV 0.9.36 — release
+
+## 0.9.36: Avoid unnecessary reconnects during buffered playback
+
+The normal quiet window remains 35 seconds; a large receive burst after a pause extends it to 100 seconds, with a return to the normal window during sustained traffic. Before destructive recovery for unavailable identity services, recheck whether incoming traffic has resumed. Observed identity mismatch and local route/process failures retain recovery. Traffic is only a proxy for viewer activity, not direct playback-buffer telemetry. Physical LG validation remains necessary.
 
 ## 0.9.35: Traffic-aware health monitoring
 

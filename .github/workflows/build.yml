@@ -41,6 +41,7 @@ jobs:
           python3 scripts/test_speed.py
           python3 scripts/test_net_measure.py
           python3 scripts/test_monitor.py
+          python3 scripts/test_outage_scenarios.py
           python3 -m json.tool app/appinfo.json >/dev/null
       - name: Check responsive TV layout in Chromium
         run: |
@@ -74,18 +75,18 @@ jobs:
           sh -n service/com.novatunnel.tv.service/upgrade_fixed.sh
           sh -n service/com.novatunnel.tv.service/setup_probe.sh
           ares-package --no-minify -o dist app service/com.novatunnel.tv.service
-          test -s dist/com.novatunnel.tv_0.9.35_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.9.35_all.ipk
+          test -s dist/com.novatunnel.tv_0.9.36_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.9.36_all.ipk
           cp INSTALL-RU.md INSTALL-EN.md dist/
-          (cd dist && sha256sum com.novatunnel.tv_0.9.35_all.ipk > SHA256SUMS)
-          (cd dist && zip ../NovaTunnel-TV-0.9.35-install.zip com.novatunnel.tv_0.9.35_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
+          (cd dist && sha256sum com.novatunnel.tv_0.9.36_all.ipk > SHA256SUMS)
+          (cd dist && zip ../NovaTunnel-TV-0.9.36-install.zip com.novatunnel.tv_0.9.36_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
       - name: Upload release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.9.35-release
+          name: NovaTunnel-TV-0.9.36-release
           path: |
-            dist/com.novatunnel.tv_0.9.35_all.ipk
+            dist/com.novatunnel.tv_0.9.36_all.ipk
             dist/SHA256SUMS
             dist/discovery.txt
-            NovaTunnel-TV-0.9.35-install.zip
+            NovaTunnel-TV-0.9.36-install.zip
           if-no-files-found: error

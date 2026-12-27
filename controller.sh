@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.35: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.36: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -201,11 +201,11 @@ if [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ] ||
 fi
 case "${1:-status}" in
 version)
-  echo 0.9.35
+  echo 0.9.36
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.35'
+  echo 'BACKEND|0.9.36'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -281,7 +281,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.35\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.36\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -1590,7 +1590,7 @@ uptime_s() { awk '{print int($1)}' /proc/uptime; }
 # Passive receive-side evidence, not proof of egress identity or video playback.
 # Count substantial incoming bytes, not outbound retries or small keepalives.
 flow_reset() {
-  FLOW_PREV=""; FLOW_PREV_AT=0; FLOW_LAST_ACTIVE=0; FLOW_ACTIVE=0; FLOW_DEFERRED=0
+  FLOW_PREV=""; FLOW_PREV_AT=0; FLOW_LAST_ACTIVE=0; FLOW_ACTIVE=0; FLOW_DEFERRED=0; FLOW_HOLD=35; FLOW_STREAK=0
 }
 flow_read() {
   FLOW_CUR=""
@@ -1603,18 +1603,45 @@ flow_delta() {
   # awk avoids 32-bit shell arithmetic overflow on long ARMv7 sessions.
   awk -v old="$1" -v new="$2" -v min="$3" 'BEGIN{exit !(new+0>=old+0 && new-old>=min)}'
 }
+# A large burst followed by a quiet interval is consistent with buffering
+# video ahead of playback. Hold that session longer, but don't treat it as
+# evidence of current IP/country. Continuous data uses the usual quiet limit.
+flow_credit() {
+  FC_AT="$1"
+  FC_GAP=0
+  if [ "$FLOW_LAST_ACTIVE" -gt 0 ] && [ "$FC_AT" -ge "$FLOW_LAST_ACTIVE" ]; then FC_GAP=$((FC_AT-FLOW_LAST_ACTIVE)); fi
+  if [ "$FLOW_LAST_ACTIVE" -eq 0 ] || [ "$FC_GAP" -ge 8 ]; then
+    FLOW_STREAK=0
+    if flow_delta "$FLOW_PREV" "$FLOW_CUR" 4194304; then
+      FLOW_HOLD=100
+      journal "HEALTH_BUFFER_WINDOW seconds=100"
+    else
+      # Don't shorten a recently observed buffer window on a small trailing packet.
+      if [ "$FLOW_LAST_ACTIVE" -eq 0 ] || [ "$FC_GAP" -ge "$FLOW_HOLD" ]; then FLOW_HOLD=35; fi
+    fi
+  elif [ "$FC_GAP" -gt 0 ]; then
+    FLOW_STREAK=$((FLOW_STREAK+1))
+    # After sustained receives, prefer timely loss detection again.
+    if [ "$FLOW_STREAK" -ge 6 ] && [ "$FLOW_HOLD" -gt 35 ]; then FLOW_HOLD=35; fi
+  fi
+  FLOW_LAST_ACTIVE="$FC_AT"
+}
+flow_forget() { FLOW_LAST_ACTIVE=0; FLOW_HOLD=35; FLOW_STREAK=0; }
+flow_recent() {
+  [ "$FLOW_LAST_ACTIVE" -gt 0 ] && [ "$1" -ge "$FLOW_LAST_ACTIVE" ] && [ "$(($1-FLOW_LAST_ACTIVE))" -lt "$FLOW_HOLD" ]
+}
 flow_sample() {
   FLOW_ACTIVE=0
-  if ! flow_read; then FLOW_PREV=""; FLOW_LAST_ACTIVE=0; return 0; fi
+  if ! flow_read; then FLOW_PREV=""; flow_forget; return 0; fi
   if [ -n "$FLOW_PREV" ]; then
     if [ "$NOW" -lt "$FLOW_PREV_AT" ] || ! flow_delta "$FLOW_PREV" "$FLOW_CUR" 0; then
-      FLOW_LAST_ACTIVE=0
+      flow_forget
     elif [ "$((NOW-FLOW_PREV_AT))" -le 10 ] && flow_delta "$FLOW_PREV" "$FLOW_CUR" 65536; then
-      FLOW_LAST_ACTIVE="$NOW"
+      flow_credit "$NOW"
     fi
   fi
   FLOW_PREV="$FLOW_CUR"; FLOW_PREV_AT="$NOW"
-  if [ "$FLOW_LAST_ACTIVE" -gt 0 ] && [ "$NOW" -ge "$FLOW_LAST_ACTIVE" ] && [ "$((NOW-FLOW_LAST_ACTIVE))" -lt 35 ]; then FLOW_ACTIVE=1; fi
+  if flow_recent "$NOW"; then FLOW_ACTIVE=1; fi
 }
 # The probe itself receives at most small bounded replies. Only a much larger
 # incoming burst during a probe is evidence of other real traffic. Always
@@ -1622,17 +1649,17 @@ flow_sample() {
 flow_after_probe() {
   FA_NOW=$(uptime_s)
   FLOW_ACTIVE=0
-  case "$FA_NOW" in ''|*[!0-9]*) FLOW_PREV=""; FLOW_LAST_ACTIVE=0; return 0;; esac
-  if ! flow_read; then FLOW_PREV=""; FLOW_LAST_ACTIVE=0; return 0; fi
+  case "$FA_NOW" in ''|*[!0-9]*) FLOW_PREV=""; flow_forget; return 0;; esac
+  if ! flow_read; then FLOW_PREV=""; flow_forget; return 0; fi
   if [ -n "$FLOW_PREV" ]; then
     if [ "$FA_NOW" -lt "$FLOW_PREV_AT" ] || ! flow_delta "$FLOW_PREV" "$FLOW_CUR" 0; then
-      FLOW_LAST_ACTIVE=0
+      flow_forget
     elif [ "$((FA_NOW-FLOW_PREV_AT))" -le 60 ] && flow_delta "$FLOW_PREV" "$FLOW_CUR" 1048576; then
-      FLOW_LAST_ACTIVE="$FA_NOW"
+      flow_credit "$FA_NOW"
     fi
   fi
   FLOW_PREV="$FLOW_CUR"; FLOW_PREV_AT="$FA_NOW"
-  if [ "$FLOW_LAST_ACTIVE" -gt 0 ] && [ "$FA_NOW" -ge "$FLOW_LAST_ACTIVE" ] && [ "$((FA_NOW-FLOW_LAST_ACTIVE))" -lt 35 ]; then FLOW_ACTIVE=1; fi
+  if flow_recent "$FA_NOW"; then FLOW_ACTIVE=1; fi
 }
 flow_should_defer() {
   [ "$FLOW_ACTIVE" = 1 ] || return 1
@@ -1644,6 +1671,32 @@ flow_defer() {
   [ "$MISSES" -eq 0 ] || say DEGRADED_REACHABLE
 }
 
+# Even after three failed geo checks, payload may have resumed during the
+# final witness calls. Check the receive counter immediately before any
+# destructive recovery, then allow one short probe-free sample for small
+# bursts. Never defer an affirmative identity mismatch or local failure.
+flow_recheck_before_recovery() {
+  [ "${PROOF_UNAVAILABLE:-0}" = 1 ] && [ "$MISMATCH_SEEN" = 0 ] || return 1
+  check_stop
+  kill -0 "$A" 2>/dev/null && kill -0 "$X" 2>/dev/null && kill -0 "$H" 2>/dev/null && health_routes_match || return 1
+  [ "$(local_link_state "$NET")" = READY ] || return 1
+  flow_after_probe
+  if ! flow_should_defer; then
+    sleep 2
+    check_stop
+    NOW=$(uptime_s)
+    case "$NOW" in ''|*[!0-9]*) return 1;; esac
+    flow_sample
+    flow_should_defer || return 1
+  fi
+  check_stop
+  kill -0 "$A" 2>/dev/null && kill -0 "$X" 2>/dev/null && kill -0 "$H" 2>/dev/null && health_routes_match || return 1
+  [ "$(local_link_state "$NET")" = READY ] || return 1
+  journal "HEALTH_LATE_TRAFFIC_PRESERVED"
+  flow_defer
+  NEXT=$(uptime_s)
+  return 0
+}
 record_exit() {
   if [ "$SLOT" != 00 ]; then
     PROOF_AT=$(date +%s)
@@ -1873,23 +1926,38 @@ while :; do
           continue
         fi
         journal "HEALTH_RECOVERY_REQUIRED no_grace"
-        WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
+        WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || WITNESS=""
         check_stop
-        if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then journal "HEALTH_WITNESS_ENTRY_UNVERIFIED"; touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
+        if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then
+          journal "HEALTH_WITNESS_ENTRY_UNVERIFIED"
+          if ! printf '%s\n' "$WITNESS" | grep -q '^warp=off$' && flow_recheck_before_recovery; then continue; fi
+          touch "$RUN/entry-avoid"; retry "WARP entry unverified"
+        fi
         journal "HEALTH_WITNESS_ENTRY_OK"
-        WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
+        WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 --max-filesize 65536 "$TRACE") || WITNESS=""
         check_stop
         if [ "$SLOT" = 00 ]; then
-          printf '%s\n' "$WITNESS" | grep -q '^warp=on$' || retry "Xray WARP unverified"
+          if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then
+            if ! printf '%s\n' "$WITNESS" | grep -q '^warp=off$' && flow_recheck_before_recovery; then continue; fi
+            retry "Xray WARP unverified"
+          fi
         else
           WIP=$(printf '%s\n' "$WITNESS" | trace_ip)
-          WLOC=$(printf '%s\n' "$WITNESS" | grep '^loc=' | head -n1 | cut -d= -f2)
+          WLOC=$(printf '%s\n' "$WITNESS" | grep -E '^loc=[A-Z]{2}$' | head -n1 | cut -d= -f2)
           if [ -z "$WIP" ] || [ "$WIP" = "$ENTRY" ] || [ "$WLOC" != "$WANT" ]; then
-            if [ -z "$WIP" ]; then journal "HEALTH_WITNESS_EXIT_UNAVAILABLE"; else journal "HEALTH_WITNESS_EXIT_MISMATCH"; fi
+            # A positive mismatch still triggers recovery. Missing data can
+            # be a probe failure; recheck for late traffic before tearing down.
+            if { [ -n "$WIP" ] && [ "$WIP" = "$ENTRY" ]; } || { [ -n "$WLOC" ] && [ "$WLOC" != "$WANT" ]; }; then
+              journal "HEALTH_WITNESS_EXIT_MISMATCH"
+            else
+              journal "HEALTH_WITNESS_EXIT_UNAVAILABLE"
+              if flow_recheck_before_recovery; then continue; fi
+            fi
             if switch_exit; then continue; fi
             avoid_candidate; retry "exit unverified"
           fi
         fi
+        if flow_recheck_before_recovery; then continue; fi
         retry "global TUN proof unverified"
       fi
       say "DEGRADED $MISSES 3"

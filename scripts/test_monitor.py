@@ -284,6 +284,30 @@ echo OK
 """
         self.assertEqual(self.shell(body),"OK")
 
+    def test_adaptive_buffer_window_is_bounded(self):
+        func=SOURCE.split("flow_reset() {",1)[1].split("record_exit() {",1)[0]
+        body="flow_reset() {"+func+"""
+flow_read(){ FLOW_CUR="$RX"; [ "$RX" != missing ]; }
+uptime_s(){ echo "$NOW"; }
+journal(){ :; }
+flow_reset
+NOW=100; RX=10000000; flow_sample
+NOW=102; RX=22000000; flow_sample
+[ "$FLOW_ACTIVE" = 1 ]; [ "$FLOW_HOLD" = 100 ]
+NOW=190; flow_sample
+[ "$FLOW_ACTIVE" = 1 ]
+NOW=192; RX=34000000; flow_sample
+[ "$FLOW_ACTIVE" = 1 ]; [ "$FLOW_HOLD" = 100 ]
+NOW=291; flow_sample
+[ "$FLOW_ACTIVE" = 1 ]
+NOW=292; flow_sample
+[ "$FLOW_ACTIVE" = 0 ]
+NOW=294; RX=4; flow_sample
+[ "$FLOW_HOLD" = 35 ]; [ "$FLOW_ACTIVE" = 0 ]
+echo OK
+"""
+        self.assertEqual(self.shell(body),"OK")
+
     def test_active_flow_skips_due_health_probe(self):
         # Exercise the actual dispatch from the main loop, not a copied policy.
         block=SOURCE.split('  flow_sample\n  if [ "$NOW" -ge "$NEXT" ]',1)[1].split('  if [ -n "$B" ]',1)[0]
