@@ -1,0 +1,15 @@
+{
+  "id": "com.novatunnel.tv.service",
+  "services": [
+    {
+      "name": "com.novatunnel.tv.service",
+      "description": "NovaTunnel restricted controller",
+      "commands": [
+        {
+          "name": "request",
+          "public": true
+        }
+      ]
+    }
+  ]
+}
