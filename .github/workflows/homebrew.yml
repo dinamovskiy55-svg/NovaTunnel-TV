@@ -45,10 +45,10 @@ jobs:
             echo 'Source is not the approved tested commit' >&2; exit 1
           fi
           # Only read the built artifact; never execute preview-branch scripts with release permissions.
-          ARTIFACT=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" --jq '.artifacts[] | select(.expired==false) | .name' | grep -E '^NovaTunnel-TV-[0-9]+\.[0-9]+\.[0-9]+-alpha$')
+          ARTIFACT=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" --jq '.artifacts[] | select(.expired==false) | .name' | grep -E '^NovaTunnel-TV-[0-9]+\.[0-9]+\.[0-9]+-(alpha|release)$')
           test "$(printf '%s\n' "$ARTIFACT" | wc -l)" = 1
-          VERSION=${ARTIFACT#NovaTunnel-TV-}; VERSION=${VERSION%-alpha}
-          printf 'VERSION=%s\nCHANNEL=%s\n' "$VERSION" "$CHANNEL" >> "$GITHUB_ENV"
+          VERSION=${ARTIFACT#NovaTunnel-TV-}; VERSION=${VERSION%-alpha}; VERSION=${VERSION%-release}
+          printf 'VERSION=%s\nCHANNEL=%s\nSOURCE_SHA=%s\n' "$VERSION" "$CHANNEL" "$SOURCE_SHA" >> "$GITHUB_ENV"
           gh run download "$SOURCE_RUN" -n "$ARTIFACT" -D bundle
           mkdir -p publish
           python3 scripts/icons.py
@@ -75,7 +75,7 @@ jobs:
               fi
             done
             gh release upload "$CHANNEL" discovery.txt icon.png apps.json --clobber
-            gh release edit "$CHANNEL" --notes "NovaTunnel TV $VERSION Alpha ($CHANNEL). Dedicated newest-first event journal with remote scrolling; compatible backend 0.9.30. DNS and LAN exceptions may bypass; TV hardware validation required."
+            gh release edit "$CHANNEL" --notes "NovaTunnel TV $VERSION ($CHANNEL). Reliability, recovery, diagnostics and remote navigation improvements. DNS and LAN exceptions may bypass; physical TV validation required."
           else
             gh release create "$CHANNEL" "$IPK" "$ZIP" "$ZIP.sha256" discovery.txt icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — $CHANNEL" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/$CHANNEL/apps.json"
           fi
@@ -86,3 +86,14 @@ jobs:
             curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/$CHANNEL/$file" -o "/tmp/$file"
             cmp "publish/$file" "/tmp/$file"
           done
+
+      - name: Publish stable versioned release
+        if: env.CHANNEL == 'homebrew'
+        run: |
+          set -eu
+          cd publish
+          TAG="v$VERSION"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "com.novatunnel.tv_${VERSION}_all.ipk" "NovaTunnel-TV-$VERSION-install.zip" "NovaTunnel-TV-$VERSION-install.zip.sha256" --target "$SOURCE_SHA" --title "NovaTunnel TV $VERSION" --notes "Release: resumable first installation, abandoned-session recovery, reliable status and journal, stricter IP validation, and remote navigation. Requires compatible rooted webOS; physical ARMv7 and Wi-Fi validation remains limited. IPv4 tunnel only; DNS and IPv6 may bypass. Update app from Homebrew, stop VPN, then update components." --latest
+          fi
+          gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft == false and .isPrerelease == false)' | grep -qx true

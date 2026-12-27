@@ -170,8 +170,17 @@ func walkProfiles(path string, visit func(Profile)) error {
 }
 func read(path string)[]Profile{var p []Profile;if e:=walkProfiles(path,func(x Profile){p=append(p,x)});e!=nil{fail()};return p}
 func write(path string,b []byte){if os.WriteFile(path,b,0600)!=nil{fail()}}
+// Parse the bounded independent geolocation reply without depending on JSON layout.
+func parseGeoJSON(r io.Reader)(string,bool){
+ raw,e:=io.ReadAll(io.LimitReader(r,65537)); if e!=nil||len(raw)>65536{return "",false}
+ var v struct{ IP string `json:"ip"`; Country string `json:"country"` }
+ if json.Unmarshal(raw,&v)!=nil||!cc.MatchString(v.Country){return "",false}
+ ip:=net.ParseIP(v.IP);if ip==nil||ip.To4()==nil||ip.String()!=v.IP||!ip.IsGlobalUnicast()||ip.IsPrivate(){return "",false}
+ return ip.String()+" "+v.Country,true
+}
 func main(){
  a:=os.Args
+ if len(a)==2&&a[1]=="geo-json"{out,ok:=parseGeoJSON(os.Stdin);if !ok{fail()};fmt.Println(out);return}
  if len(a)==2&&a[1]=="power-close"{if !closeNova(){fail()};return}
  if len(a)<3{fail()}
  if a[1]=="power-watch"{if len(a)!=3{fail()};powerWatch(a[2]);return}

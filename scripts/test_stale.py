@@ -15,6 +15,9 @@ class StaleTest(unittest.TestCase):
             run=base/"run";run.mkdir()
             (run/"pid").write_text("999999\n")
             (run/"state").write_text("ON_IPV4 U10 DE FRA 192.0.2.1 00\n")
+            if mode in ("missing","missing_empty","missing_route","missing_recent"):
+                (run/"pid").unlink()
+                if mode=="missing_empty":(run/"state").unlink()
             if mode=="upgrade":(run/"state").write_text("UPGRADING\n")
             if mode=="transaction":
                 (run/"state").write_text("UPGRADING\n");(base/".upgrade-transaction").write_text("backup.aaaaaa .upgrade.bbbbbb\n")
@@ -48,12 +51,12 @@ esac
                 (proc/"22").mkdir();(proc/"22"/"cmdline").write_bytes(b"/bin/sh\0"+str(controller).encode()+b"\0worker\0")
             mocks="""
 id(){ echo 0; }
-stat(){ case "$2" in '%u:%a') echo 0:700;; %Y) if [ "$MODE" = reused ]; then echo 100; else echo 300; fi;; *) return 1;; esac; }
+stat(){ case "$2" in '%u:%a') echo 0:700;; %Y) if [ "$MODE" = reused ]; then echo 100; elif [ "$MODE" = missing_recent ]; then date +%s; else echo 300; fi;; *) return 1;; esac; }
 kill(){ [ "$MODE" = reused ] || [ "$MODE" = reused_sameboot ] || [ "$MODE" = normal ] || [ "$MODE" = alive ]; }
 ip(){
   case "$*" in
     "link show") if [ "$MODE" = tun ]; then echo '3: novatvtest: <UP>'; fi;;
-    "-4 route show exact 162.159.198.1/32") if [ "$MODE" = route ]; then echo '162.159.198.1 via 192.0.2.1 dev eth0'; fi;;
+    "-4 route show exact 162.159.198.1/32") if [ "$MODE" = route ] || [ "$MODE" = missing_route ]; then echo '162.159.198.1 via 192.0.2.1 dev eth0'; fi;;
     "-4 route show exact 0.0.0.0/1") [ "$MODE" != ipfail ] || return 1;;
     "-4 route show exact "*) ;;
     *) echo unexpected >&2; return 1;;
@@ -66,7 +69,7 @@ ip(){
             self.assertEqual(p.returncode,0,p.stderr)
             for name,expected in [("aether-masque.toml","identity"),("personal.json","personal"),("countries.json","catalog")]:
                 self.assertEqual((base/name).read_text(),expected)
-            recovered=mode in ("dead","reused","reused_sameboot")
+            recovered=mode in ("dead","reused","reused_sameboot","missing","missing_empty")
             self.assertEqual(run.exists(),not recovered,p.stdout+p.stderr)
             if recovered:
                 self.assertEqual(p.stdout.strip(),"POWER_RECOVERED" if action=="status" else "OFF")
@@ -79,9 +82,13 @@ ip(){
                 self.assertEqual(p.stdout.strip(),"STOP_REQUESTED")
             else:
                 self.assertTrue(p.stdout.startswith("ERROR:"),p.stdout)
-                self.assertTrue((run/"pid").exists())
+                if not mode.startswith("missing"): self.assertTrue((run/"pid").exists())
                 self.assertFalse((run/".recovery").exists())
                 self.assertEqual((base/"last-state").read_text(),"ERROR: stale\n")
+    def test_missing_pid_stale(self):self.run_case("missing","status")
+    def test_empty_stale(self):self.run_case("missing_empty","stop")
+    def test_missing_pid_route_refused(self):self.run_case("missing_route","status")
+    def test_recent_missing_pid_not_reclaimed(self):self.run_case("missing_recent","status")
     def test_dead_legacy_worker(self):self.run_case("dead")
     def test_reused_pid_after_reboot(self):self.run_case("reused")
     def test_reused_pid_status_not_on(self):self.run_case("reused","status")

@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.30: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.33: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -17,9 +17,25 @@ PUBLIC="$BASE/countries.json"
 if [ ! -s "$PUBLIC" ] && [ -s "$BASE/seed.json" ]; then PUBLIC="$BASE/seed.json"; fi
 say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state"; }
 journal() (
-  J="$BASE/events.log"; TMP="$BASE/.events.tmp"
-  { if [ -f "$J" ]; then tail -n 199 "$J"; fi; printf "%s | %s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; } > "$TMP" && mv "$TMP" "$J" || true
+  J="$BASE/events.log"
+  [ ! -L "$J" ] || exit 0
+  MSG=$(printf '%s' "$*" | tr '\r\n' '  ' | head -c 400)
+  printf '%s | %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$MSG" >> "$J" || true
 )
+# Called only by the new session owner, before spawning any journal writers.
+compact_journal() (
+  J="$BASE/events.log"
+  [ -f "$J" ] && [ ! -L "$J" ] || exit 0
+  [ "$(wc -c < "$J")" -gt 65536 ] || exit 0
+  TMP=$(mktemp "$BASE/.events.XXXXXX") || exit 0
+  tail -n 200 "$J" > "$TMP" && mv "$TMP" "$J" || rm -f "$TMP"
+)
+# Reject malformed, duplicate or ambiguous IPv4 fields.
+geo_json() { "$BASE/catalog-tool" geo-json; }
+trace_ip() {
+  awk -F= '$1=="ip"{n++;v=$2;if(NF!=2)bad=1}
+    END{if(n!=1||bad||split(v,a,".")!=4)exit 1;for(i=1;i<=4;i++)if(a[i]!~/^[0-9]+$/||length(a[i])>3||a[i]+0>255||(length(a[i])>1&&a[i]~/^0/))exit 1;if(a[1]+0==0||a[1]+0==127||a[1]+0>=224)exit 1;print v}'
+}
 
 # A PID by itself is not a process identity. Linux start ticks plus boot ID
 # make reuse after a crash/reboot distinguishable without killing anything.
@@ -85,6 +101,15 @@ local_link_state() {
 read_status() {
   STATUS=OFF
   if [ -d "$RUN" ]; then
+    if [ -L "$RUN" ] || [ -L "$RUN/pid" ] || [ -L "$RUN/state" ]; then STATUS="ERROR: invalid worker state"; return; fi
+    if [ ! -f "$RUN/pid" ]; then
+      # State can precede the detached worker by a few seconds. Never trust ON.
+      INITIAL=$(cat "$RUN/state" 2>/dev/null || true)
+      AGE=$(stat -c %Y "$RUN" 2>/dev/null || true); NOW=$(date +%s)
+      case "$INITIAL" in ON_IPV4*|CHECKING|DEGRADED*|RECONNECTING*) STATUS="ERROR: worker stopped; inspect routes before restart"; return;; esac
+      case "$AGE:$NOW" in *[!0-9:]*|:*|*:) STATUS="ERROR: invalid worker state"; return;; esac
+      if [ "$((NOW-AGE))" -ge 30 ]; then STATUS="ERROR: worker stopped; inspect routes before restart"; return; fi
+    fi
     if [ -f "$RUN/pid" ]; then
       PID=""
       read -r PID < "$RUN/pid" 2>/dev/null || true
@@ -99,6 +124,7 @@ read_status() {
     else STATUS=STARTING; fi
   elif [ -f "$BASE/last-state" ]; then
     STATUS=""; read -r STATUS < "$BASE/last-state" 2>/dev/null || true; [ -n "$STATUS" ] || STATUS="ERROR: unreadable worker state"
+    case "$STATUS" in ON_IPV4*|STOP_REQUESTED|STARTING|CHECKING|DEGRADED*|RECONNECTING*) STATUS="ERROR: worker stopped; inspect routes before restart";; esac
   fi
 }
 
@@ -168,18 +194,18 @@ route_report() {
 }
 
 # A partial component transaction must be repaired before any network mutation.
-if [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ]; then
+if [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ] || [ -e "$BASE/.setup-transaction" ] || [ -L "$BASE/.setup-transaction" ]; then
   case "${1:-status}" in start|start-long|start-protected|scan|refresh-list|discover-search|discover-add|personal-import|personal-clear|personal-delete|subscription-request|refresh-live)
     echo "ERROR: component recovery required"; exit 0;;
   esac
 fi
 case "${1:-status}" in
 version)
-  echo 0.9.30
+  echo 0.9.33
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.30'
+  echo 'BACKEND|0.9.33'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -255,7 +281,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.30\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.33\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -336,7 +362,7 @@ scan-worker)
   case "$SCAN_MODE" in mixed|quick|speed|full|personal|personal-auto|discovery) ;; *) exit 1;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || exit 1
   if [ "$SLOT" = ZZ ]; then { [ "$SCAN_MODE" = personal ] || [ "$SCAN_MODE" = personal-auto ]; } || exit 1; else [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != personal-auto ] || exit 1; fi
-  write_run_identity ;;
+  write_run_identity; compact_journal ;;
 subscription-request)
   [ "$#" = 2 ] || { echo 'SUB|INVALID'; exit 0; }
   S=$(/bin/sh "$SELF" status)
@@ -380,6 +406,7 @@ refresh-list)
 refresh-worker)
   [ -d "$RUN" ] || exit 1
   write_run_identity
+  compact_journal
   RESULT="ERROR: list download or parse failed"
   finish_refresh() {
     printf '%s\n' "$RESULT" > "$BASE/last-state"
@@ -603,6 +630,7 @@ supervisor)
   SLOT="$2"
   valid_slot "$SLOT" || exit 1
   write_run_identity
+  compact_journal
   RESULT="ERROR: recovery supervisor stopped"
   POWER_WATCH=""
   finish_supervisor() {
@@ -692,7 +720,7 @@ worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${3:-00}"
   valid_slot "$SLOT" || exit 1
-  if [ "${4:-}" != supervised ]; then write_run_identity; fi ;;
+  if [ "${4:-}" != supervised ]; then write_run_identity; compact_journal; fi ;;
 *) echo "ERROR: unknown action"; exit 1 ;;
 esac
 A="" X="" H="" P="" R1="" R2="" L="" B=""
@@ -747,7 +775,7 @@ standby_probe() (
     SP=$!
     if proxy_ready "$SP" 4969; then
       SD=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18793 --max-time 5 --max-filesize 65536 "$TRACE") || SD=""
-      SIP=$(printf '%s\n' "$SD" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      SIP=$(printf '%s\n' "$SD" | trace_ip)
       SLOC=$(printf '%s\n' "$SD" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
       if [ -n "$SIP" ] && [ "$SIP" != "$ENTRY" ] && [ "$SLOC" = "$SC_COUNTRY" ]; then
         ST=$(awk '{print int($1)}' /proc/uptime)
@@ -908,7 +936,7 @@ open_entry() {
         ENTRY_DATA=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --connect-timeout 3 --max-time 4 --max-filesize 65536 "$TRACE") || ENTRY_DATA=""
         check_stop
         if printf '%s\n' "$ENTRY_DATA" | grep -q '^warp=on$'; then
-          ENTRY=$(printf '%s\n' "$ENTRY_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+          ENTRY=$(printf '%s\n' "$ENTRY_DATA" | trace_ip)
           if [ -n "$ENTRY" ]; then journal "ENTRY_OK peer=$PEER port=$PORT"; return 0; fi
         fi
         ATTEMPT=$((ATTEMPT+1))
@@ -994,7 +1022,7 @@ if [ "$1" = scan-worker ]; then
     [ -n "$LATENCY" ]
   }
   trace_fields() {
-    PROBE_IP=$(printf '%s\n' "$1" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+    PROBE_IP=$(printf '%s\n' "$1" | trace_ip)
     PROBE_LOC=$(printf '%s\n' "$1" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
     [ -n "$PROBE_IP" ] && [ -n "$PROBE_LOC" ]
   }
@@ -1151,8 +1179,8 @@ EOF
     SECOND_LOC=--
     G2=$(fetch_probe 18792 https://ipinfo.io/json) || return 1
     read_probe "$G2" && [ "$CODE" = 200 ] || return 1
-    G2IP=$(printf '%s\n' "$G2" | sed -n 's/^[[:space:]]*"ip":[[:space:]]*"\([0-9.]*\)".*$/\1/p' | head -n1)
-    G2LOC=$(printf '%s\n' "$G2" | sed -n 's/^[[:space:]]*"country":[[:space:]]*"\([A-Z][A-Z]\)".*$/\1/p' | head -n1)
+    G2PARSED=$(printf '%s\n' "$G2" | sed '$d' | geo_json) || return 1
+    G2IP=${G2PARSED% *}; G2LOC=${G2PARSED#* }
     [ "$G2IP" = "$1" ] && [ -n "$G2LOC" ] || return 1
     SECOND_LOC="$G2LOC"
     [ "$SECOND_LOC" = "$ACTUAL_LOC" ] || GEO_CONFLICT=1
@@ -1400,7 +1428,7 @@ select_exit() {
     if proxy_ready "$X" 4968; then
       check_stop
       EXIT_DATA=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || EXIT_DATA=""
-      EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      EXIT_IP=$(printf '%s\n' "$EXIT_DATA" | trace_ip)
       EXIT_LOC=$(printf '%s\n' "$EXIT_DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
       if [ -n "$EXIT_IP" ]; then
         if [ "$SLOT" = 00 ]; then
@@ -1467,7 +1495,7 @@ prove() {
   DATA=$(curl -q -4fsS --proto '=https' --noproxy '*' --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
   NEW_LOC=$(printf '%s\n' "$DATA" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
   NEW_COLO=$(printf '%s\n' "$DATA" | grep -E '^colo=[A-Z]{3}$' | head -n 1 | cut -d= -f2)
-  NEW_PUB=$(printf '%s\n' "$DATA" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+  NEW_PUB=$(printf '%s\n' "$DATA" | trace_ip)
   [ -n "$NEW_PUB" ] || return 1
   [ "$SLOT" = 00 ] || [ -n "$NEW_LOC" ] || return 1
   PROOF_UNAVAILABLE=0
@@ -1479,10 +1507,10 @@ prove() {
       # Accept rotation only if the new global exit agrees with the actual proxy.
       E=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
       printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
-      FRESH_ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      FRESH_ENTRY=$(printf '%s\n' "$E" | trace_ip)
       [ -n "$FRESH_ENTRY" ] && [ "$NEW_PUB" != "$FRESH_ENTRY" ] || return 1
       S=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 5 --max-time 10 --max-filesize 65536 "$TRACE") || return 1
-      S_IP=$(printf '%s\n' "$S" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+      S_IP=$(printf '%s\n' "$S" | trace_ip)
       S_LOC=$(printf '%s\n' "$S" | grep -E '^loc=[A-Z]{2}$' | head -n 1 | cut -d= -f2)
       [ "$S_IP" = "$NEW_PUB" ] && [ "$S_LOC" = "$WANT" ] || return 1
       ENTRY="$FRESH_ENTRY"
@@ -1496,9 +1524,9 @@ prove() {
 # Never use it to create a fresh trust baseline or override an observed mismatch.
 monitor_info() {
   MI_DATA=$(curl -q -4fsS --proto '=https' "$@" --connect-timeout 4 --max-time 6 --max-filesize 65536 https://ipinfo.io/json) || return 1
-  MI_IP=$(printf '%s\n' "$MI_DATA" | sed -n 's/^[[:space:]]*"ip":[[:space:]]*"\([0-9.]*\)".*$/\1/p' | head -n1)
-  MI_LOC=$(printf '%s\n' "$MI_DATA" | sed -n 's/^[[:space:]]*"country":[[:space:]]*"\([A-Z][A-Z]\)".*$/\1/p' | head -n1)
-  [ -n "$MI_LOC" ] && printf '%s\n' "$MI_IP" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+  MI_PARSED=$(printf '%s\n' "$MI_DATA" | geo_json) || return 1
+  MI_IP=${MI_PARSED% *}; MI_LOC=${MI_PARSED#* }
+  [ -n "$MI_LOC" ] && [ -n "$MI_IP" ]
 }
 monitor_prove() {
   if prove; then
@@ -1629,7 +1657,7 @@ switch_exit() {
   journal "EXIT_SWITCH $SLOT"
   E=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 --max-filesize 65536 "$TRACE") || return 1
   printf '%s\n' "$E" | grep -q '^warp=on$' || return 1
-  FRESH_ENTRY=$(printf '%s\n' "$E" | grep -E '^ip=([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -n 1 | cut -d= -f2)
+  FRESH_ENTRY=$(printf '%s\n' "$E" | trace_ip)
   [ -n "$FRESH_ENTRY" ] || return 1
   ENTRY="$FRESH_ENTRY"
   OLD_ID=""
@@ -1712,12 +1740,14 @@ while :; do
     if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
     if monitor_prove; then
       check_stop
+      [ "$MISSES" -eq 0 ] || journal "HEALTH_RESTORED misses=$MISSES"
       MISSES=0
       PROBE_GAP=60
       NEXT=$(($(uptime_s)+PROBE_GAP))
     else
       check_stop
       MISSES=$((MISSES+1))
+      journal "HEALTH_MISS attempt=$MISSES primary_unavailable=${PROOF_UNAVAILABLE:-0}"
       if [ "$MISSES" -ge 3 ]; then
         WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
         check_stop
@@ -1727,7 +1757,7 @@ while :; do
         if [ "$SLOT" = 00 ]; then
           printf '%s\n' "$WITNESS" | grep -q '^warp=on$' || retry "Xray WARP unverified"
         else
-          WIP=$(printf '%s\n' "$WITNESS" | grep '^ip=' | head -n1 | cut -d= -f2)
+          WIP=$(printf '%s\n' "$WITNESS" | trace_ip)
           WLOC=$(printf '%s\n' "$WITNESS" | grep '^loc=' | head -n1 | cut -d= -f2)
           if [ -z "$WIP" ] || [ "$WIP" = "$ENTRY" ] || [ "$WLOC" != "$WANT" ]; then
             if switch_exit; then continue; fi

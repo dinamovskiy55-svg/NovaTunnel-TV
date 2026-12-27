@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 SOURCE = pathlib.Path("controller.sh").read_text()
+TRACE_IP = "trace_ip() {"+SOURCE.split("trace_ip() {",1)[1].split("\n}",1)[0]+"\n}\n"
 PROVE = SOURCE.split("\nprove() {", 1)[1].split("\nuptime_s()", 1)[0]
 SUPERVISOR = SOURCE.split("\nsupervisor)\n", 1)[1].split("\nworker)\n", 1)[0]
 
@@ -26,7 +27,7 @@ class RecoveryTest(unittest.TestCase):
         import os
         env = dict(os.environ, GLOBAL_IP=global_ip, PROXY_IP=proxy_ip,
                    COUNTRY=country, FRESH_ENTRY=entry)
-        r = subprocess.run(["sh", "-eu", "-c", script], env=env, capture_output=True, text=True)
+        r = subprocess.run(["sh", "-eu", "-c", TRACE_IP+script], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0 if expected else 7, r.stderr)
         if expected:
             self.assertEqual(r.stdout.strip(), global_ip+" "+country)
@@ -62,6 +63,7 @@ class RecoveryTest(unittest.TestCase):
             valid_slot() { [ "$1" = UA ]; }
             say() { printf '%s\\n' "$*" > "$RUN/state"; }
             journal() { :; }
+            compact_journal() { :; }
             local_link_state() { if [ "$MODE" = linkdown ]; then echo DOWN; else echo READY; fi; }
             sleep() { if [ "$MODE" = stop ]; then touch "$RUN/stop"; fi; }
             case "$1" in
@@ -137,7 +139,7 @@ class EntryFallbackTest(unittest.TestCase):
             open_entry() {""" + entry + """
             if open_entry; then printf '%s %s\\n' "$PEER" "$PORT"; else exit 7; fi
             """
-            r = subprocess.run(["sh", "-u", "-c", shell], cwd=d, capture_output=True,
+            r = subprocess.run(["sh", "-u", "-c", TRACE_IP+shell], cwd=d, capture_output=True,
                 text=True, timeout=10, env=dict(os.environ, PROOF=str(proof),
                 CLEANUP_FAIL=str(int(cleanup_fail))))
             events=(base/"events").read_text()
@@ -217,7 +219,7 @@ class SelectiveRecoveryTest(unittest.TestCase):
             switch_exit() {""" + fn + """
             if switch_exit; then echo OK; else exit 7; fi
             """
-            r=subprocess.run(["sh","-u","-c",shell],cwd=d,env=dict(os.environ,MODE=mode),
+            r=subprocess.run(["sh","-u","-c",TRACE_IP+shell],cwd=d,env=dict(os.environ,MODE=mode),
                 text=True,capture_output=True,timeout=10)
             events=(base/"events").read_text() if (base/"events").exists() else ""
             return r,events,(base/"healthy-since").exists()
@@ -275,7 +277,7 @@ class LiveRefreshTest(unittest.TestCase):
             live_refresh() (""" + fn + """
             live_refresh
             """
-            p=subprocess.run(["sh","-u","-c",shell],cwd=d,env=dict(os.environ,MODE=mode),text=True,capture_output=True,timeout=10)
+            p=subprocess.run(["sh","-u","-c",TRACE_IP+shell],cwd=d,env=dict(os.environ,MODE=mode),text=True,capture_output=True,timeout=10)
             return p,(base/"countries.json").read_text(),(run/"live-state").read_text().strip(),(run/"live-links").exists(),(run/"live-catalog").exists()
 
     def test_success_and_atomic_cleanup(self):
@@ -315,7 +317,7 @@ class SubscriptionRefreshTest(unittest.TestCase):
             subscription_refresh() (""" + fn + """
             subscription_refresh
             """
-            p=subprocess.run(["sh","-u","-c",shell],cwd=d,env=dict(os.environ,MODE=mode),text=True,capture_output=True,timeout=10)
+            p=subprocess.run(["sh","-u","-c",TRACE_IP+shell],cwd=d,env=dict(os.environ,MODE=mode),text=True,capture_output=True,timeout=10)
             self.assertEqual((base/"countries.json").read_text(),"public")
             self.assertFalse(any((run/x).exists() for x in ("sub-request","sub-body","sub-new","sub-http")))
             return p,(base/"personal.json").read_text(),(run/"sub-state").read_text().strip()
@@ -367,10 +369,10 @@ class SeedFallbackTest(unittest.TestCase):
             base=pathlib.Path(d)
             (base/"seed.json").write_text("seed")
             shell='BASE="$PWD"\nPUBLIC="$BASE/countries.json"'+fn+'\nprintf "%s" "$PUBLIC"'
-            p=subprocess.run(["sh","-eu","-c",shell],cwd=d,text=True,capture_output=True,check=True)
+            p=subprocess.run(["sh","-eu","-c",TRACE_IP+shell],cwd=d,text=True,capture_output=True,check=True)
             self.assertEqual(p.stdout,str(base/"seed.json"))
             (base/"countries.json").write_text("cache")
-            p=subprocess.run(["sh","-eu","-c",shell],cwd=d,text=True,capture_output=True,check=True)
+            p=subprocess.run(["sh","-eu","-c",TRACE_IP+shell],cwd=d,text=True,capture_output=True,check=True)
             self.assertEqual(p.stdout,str(base/"countries.json"))
 
 if __name__ == "__main__":

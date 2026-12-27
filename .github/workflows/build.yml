@@ -74,41 +74,18 @@ jobs:
           sh -n service/com.novatunnel.tv.service/upgrade_fixed.sh
           sh -n service/com.novatunnel.tv.service/setup_probe.sh
           ares-package --no-minify -o dist app service/com.novatunnel.tv.service
-          test -s dist/com.novatunnel.tv_0.9.32_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.9.32_all.ipk
+          test -s dist/com.novatunnel.tv_0.9.33_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.9.33_all.ipk
           cp INSTALL-RU.md INSTALL-EN.md dist/
-          (cd dist && sha256sum com.novatunnel.tv_0.9.32_all.ipk > SHA256SUMS)
-          (cd dist && zip ../NovaTunnel-TV-0.9.32-install.zip com.novatunnel.tv_0.9.32_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
-      - name: Upload alpha
+          (cd dist && sha256sum com.novatunnel.tv_0.9.33_all.ipk > SHA256SUMS)
+          (cd dist && zip ../NovaTunnel-TV-0.9.33-install.zip com.novatunnel.tv_0.9.33_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
+      - name: Upload release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.9.32-alpha
+          name: NovaTunnel-TV-0.9.33-release
           path: |
-            dist/com.novatunnel.tv_0.9.32_all.ipk
+            dist/com.novatunnel.tv_0.9.33_all.ipk
             dist/SHA256SUMS
             dist/discovery.txt
-            NovaTunnel-TV-0.9.32-install.zip
+            NovaTunnel-TV-0.9.33-install.zip
           if-no-files-found: error
-  prepare-release:
-    needs: package
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - name: Prepare draft for owner review
-        run: |
-          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.9.32-alpha -D bundle
-          test -s bundle/NovaTunnel-TV-0.9.32-install.zip
-          cd bundle
-          sha256sum NovaTunnel-TV-0.9.32-install.zip > NovaTunnel-TV-0.9.32-install.zip.sha256
-          if gh release view v0.9.32-alpha >/dev/null 2>&1; then
-            echo "Release already exists; not replacing it."
-          else
-            gh release create v0.9.32-alpha NovaTunnel-TV-0.9.32-install.zip NovaTunnel-TV-0.9.32-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.9.32 Alpha" --notes "Public alpha: Dedicated newest-first journal with remote-scroll controls; backend 0.9.30 required; Homebrew remains an emergency fallback. ARMv7 and older webOS are not hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch."
-          fi

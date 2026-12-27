@@ -73,18 +73,35 @@ recover_stop() (
   [ -d "$BASE" ] && [ ! -L "$BASE" ] || fail "unsafe recovery directory"
   [ "$(stat -c '%u:%a' "$BASE" 2>/dev/null)" = 0:700 ] || fail "unsafe recovery directory"
   [ -d "$RUN" ] && [ ! -L "$RUN" ] || fail "invalid worker state"
-  [ -f "$RUN/pid" ] && [ ! -L "$RUN/pid" ] || fail "worker state incomplete; inspect before restart"
-  read -r OLD_PID < "$RUN/pid" || fail "invalid worker state"
-  case "$OLD_PID" in ''|*[!0-9]*) fail "invalid worker state";; esac
-  [ "$OLD_PID" -gt 1 ] 2>/dev/null || fail "invalid worker state"
-  [ -f "$RUN/state" ] && [ ! -L "$RUN/state" ] || fail "worker state incomplete; inspect before restart"
-  OLD_STATE=$(cat "$RUN/state" 2>/dev/null) || fail "cannot read worker state"
-  case "$OLD_STATE" in INSTALLING*|UPGRADING*) fail "interrupted installation or upgrade requires inspection";; esac
+  OLD_PID=""
+  [ ! -L "$RUN/pid" ] && [ ! -L "$RUN/state" ] || fail "invalid worker state"
+  if [ -f "$RUN/pid" ]; then
+    read -r OLD_PID < "$RUN/pid" || fail "invalid worker state"
+    case "$OLD_PID" in ''|*[!0-9]*) fail "invalid worker state";; esac
+    [ "$OLD_PID" -gt 1 ] 2>/dev/null || fail "invalid worker state"
+  fi
+  OLD_STATE=$(cat "$RUN/state" 2>/dev/null || true)
+  case "$OLD_STATE" in UPGRADING*) fail "interrupted upgrade requires inspection";;
+    INSTALLING*) if [ ! -f "$BASE/.setup-transaction" ]; then
+      for F in xray aether hev catalog-tool controller.sh aether-masque.toml seed.json; do
+        [ ! -e "$BASE/$F" ] && [ ! -L "$BASE/$F" ] || fail "interrupted legacy installation requires inspection"
+      done
+    fi;; esac
   abandoned() {
-    if ! kill -0 "$OLD_PID" 2>/dev/null || owner_changed "$OLD_PID"; then return 0; fi
-    pid_predates_boot
+    if [ -n "$OLD_PID" ]; then
+      if ! kill -0 "$OLD_PID" 2>/dev/null || owner_changed "$OLD_PID"; then return 0; fi
+      pid_predates_boot
+    else
+      [ ! -e "$RUN/pid" ] && [ ! -L "$RUN/pid" ] && [ ! -e "$RUN/owner" ] || return 1
+      [ "${MISSING_STALE:-0}" = 1 ] && return 0
+      MT=$(stat -c %Y "$RUN" 2>/dev/null) || return 1
+      NOW=$(date +%s)
+      case "$MT:$NOW" in *[!0-9:]*|:*|*:) return 1;; esac
+      [ "$((NOW-MT))" -ge 30 ]
+    fi
   }
   abandoned || fail "worker may still be active; power-cycle TV before recovery"
+  [ -n "$OLD_PID" ] || MISSING_STALE=1
   # Serialize recovery while the old session lock continues to block start.
   mkdir "$RUN/.recovery" 2>/dev/null || fail "recovery lock remains; inspect before restart"
   LOCK="$RUN/.recovery"
@@ -110,7 +127,7 @@ recover_stop() (
   for PROC in /proc/[0-9]*; do
     [ -d "$PROC" ] || continue
     EXE=$(readlink "$PROC/exe" 2>/dev/null) || EXE=""
-    case "$EXE" in "$BASE/xray"|"$BASE/aether"|"$BASE/hev"|"$BASE/catalog-tool"|"$BASE/xray (deleted)"|"$BASE/aether (deleted)"|"$BASE/hev (deleted)"|"$BASE/catalog-tool (deleted)") fail "VPN process remains; power-cycle TV before recovery";; esac
+    case "$EXE" in "$BASE"/.setup.*/*|"$BASE"/.upgrade.*/*|"$BASE/xray"|"$BASE/aether"|"$BASE/hev"|"$BASE/catalog-tool"|"$BASE/xray (deleted)"|"$BASE/aether (deleted)"|"$BASE/hev (deleted)"|"$BASE/catalog-tool (deleted)") fail "VPN process remains; power-cycle TV before recovery";; esac
     if [ -r "$PROC/cmdline" ] && tr '\000' '\n' < "$PROC/cmdline" 2>/dev/null | grep -Fxq "$BASE/controller.sh"; then fail "VPN controller remains; power-cycle TV before recovery"; fi
   done
   # Rename only the abandoned runtime directory. Keys, installed cores,
@@ -124,7 +141,38 @@ recover_stop() (
   rm -rf "$DEST" || true
   if [ "${1:-}" = status ]; then printf '%s\n' 'POWER_RECOVERED'; else printf '%s\n' OFF; fi
 )
+# First install transaction remains authoritative until all files are committed.
+if [ -e "$BASE/.setup-transaction" ] || [ -L "$BASE/.setup-transaction" ]; then
+  case "$1" in
+    catalog) echo 'SETUP|1'; exit 0;;
+    status|snapshot|stop)
+      RESULT='SETUP_ERROR: Installation interrupted; press Install VPN to resume'
+      if [ -d "$RUN" ]; then
+        P=$(cat "$RUN/pid" 2>/dev/null || true)
+        case "$P" in ''|*[!0-9]*) P="";; esac
+        if [ -n "$P" ] && kill -0 "$P" 2>/dev/null && ! owner_changed "$P" && ! pid_predates_boot; then
+          RESULT=$(cat "$RUN/state" 2>/dev/null || echo 'INSTALLING CHECK')
+        else
+          R=$(recover_stop status)
+          case "$R" in POWER_RECOVERED) ;; *) RESULT="SETUP_ERROR: $R";; esac
+        fi
+      fi
+      if [ "$1" = snapshot ]; then printf 'SNAPSHOT|%s\nTRAFFIC_ERROR\n' "$RESULT"; else printf '%s\n' "$RESULT"; fi
+      exit 0;;
+  esac
+fi
 if [ -x "$BASE/controller.sh" ] && [ ! -L "$BASE/controller.sh" ]; then
+  if [ -d "$RUN" ] && [ ! -e "$RUN/pid" ] && [ ! -L "$RUN/pid" ]; then
+    STATE=$(cat "$RUN/state" 2>/dev/null || true)
+    MT=$(stat -c %Y "$RUN" 2>/dev/null || echo 0); NOW=$(date +%s)
+    case "$MT:$NOW" in *[!0-9:]*|:*|*:) MT="$NOW";; esac
+    if [ "$((NOW-MT))" -ge 30 ]; then
+      case "$1" in status|stop) recover_stop "$1"; exit 0;; snapshot) printf 'SNAPSHOT|%s\nTRAFFIC_ERROR\n' "$(recover_stop status)"; exit 0;; esac
+    fi
+    case "$STATE" in ON_IPV4*|CHECKING|DEGRADED*|RECONNECTING*)
+      case "$1" in status|stop) echo 'ERROR: worker state incomplete; retry shortly'; exit 0;; snapshot) printf '%s\n' 'SNAPSHOT|ERROR: worker state incomplete; retry shortly' TRAFFIC_ERROR; exit 0;; esac;;
+    esac
+  fi
   if [ "$1" = snapshot ]; then
     if pid_predates_boot || { [ -f "$RUN/pid" ] && read -r PID < "$RUN/pid" && owner_changed "$PID"; }; then
       printf 'SNAPSHOT|%s\nTRAFFIC_ERROR\n' "$(recover_stop status)"; exit 0
@@ -162,7 +210,20 @@ status)
     if [ -f "$RUN/pid" ]; then
       read -r PID < "$RUN/pid"
       case "$PID" in ''|*[!0-9]*) printf '%s\n' 'SETUP_ERROR: Invalid installation state'; exit 0;; esac
-      if ! kill -0 "$PID" 2>/dev/null; then printf '%s\n' 'SETUP_ERROR: Installation interrupted; recovery required'; exit 0; fi
+      if ! kill -0 "$PID" 2>/dev/null || owner_changed "$PID" || pid_predates_boot; then
+        R=$(recover_stop status)
+        case "$R" in POWER_RECOVERED) echo 'SETUP_ERROR: Installation interrupted; press Install VPN to retry';; *) echo "SETUP_ERROR: $R";; esac
+        exit 0
+      fi
+    fi
+    if [ ! -e "$RUN/pid" ]; then
+      MT=$(stat -c %Y "$RUN" 2>/dev/null || echo 0); NOW=$(date +%s)
+      case "$MT:$NOW" in *[!0-9:]*|:*|*:) MT="$NOW";; esac
+      if [ "$((NOW-MT))" -ge 30 ]; then
+        R=$(recover_stop status)
+        case "$R" in POWER_RECOVERED) echo 'SETUP_ERROR: Installation interrupted; press Install VPN to retry';; *) echo "SETUP_ERROR: $R";; esac
+        exit 0
+      fi
     fi
     if [ -f "$RUN/state" ]; then cat "$RUN/state"; else printf '%s\n' 'INSTALLING CHECK'; fi
   elif [ -f "$BASE/setup-error" ] && [ ! -L "$BASE/setup-error" ]; then

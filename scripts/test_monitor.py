@@ -46,7 +46,15 @@ class MonitorTest(unittest.TestCase):
             (run/"pid").write_text("bad\n")
             self.assertEqual(call("status"),"ERROR: invalid worker state")
             self.assertEqual(call("traffic"),"TRAFFIC_ERROR")
-            (run/"pid").unlink();(run/"state").unlink();run.rmdir()
+            (run/"pid").unlink()
+            self.assertIn("ERROR:",call("status"))
+            self.assertIn("TRAFFIC_ERROR",call("snapshot"))
+            (run/"state").unlink()
+            self.assertEqual(call("status"),"STARTING")
+            import time
+            os.utime(run,(time.time()-60,time.time()-60))
+            self.assertIn("ERROR:",call("status"))
+            run.rmdir()
             self.assertEqual(call("status"),"OFF")
             self.assertEqual(call("traffic"),"TRAFFIC_ERROR")
 class PerformanceTest(unittest.TestCase):
@@ -55,6 +63,13 @@ class PerformanceTest(unittest.TestCase):
         self.assertEqual(r.returncode,0,r.stderr)
         return r.stdout.strip()
 
+    def test_parallel_journal(self):
+        func=SOURCE.split("journal() (",1)[1].split("\n)",1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            self.shell("BASE="+tmp+"\njournal() ("+func+"\n)\nfor n in $(seq 1 36); do journal EVENT_$n & done; wait")
+            lines=(pathlib.Path(tmp)/"events.log").read_text().splitlines()
+            self.assertEqual(len(lines),36)
+            self.assertEqual({l.split()[-1] for l in lines},{f"EVENT_{i}" for i in range(1,37)})
     def test_proxy_readiness(self):
         func=SOURCE.split("proxy_ready() {",1)[1].split("\n}",1)[0]
         self.assertEqual(self.shell("proxy_ready() {"+func+"\n}\n"+"""
@@ -125,6 +140,9 @@ echo not_ready
     def test_independent_monitor_fallback(self):
         func=SOURCE.split("monitor_info() {",1)[1].split("uptime_s() {",1)[0]
         body="monitor_info() {"+func+"""
+BASE=mock
+geo_json(){ python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["ip"],d["country"])'; }
+
 SLOT=UA; WANT=UA; ENTRY=203.0.113.9; PUB=203.0.113.8; LOC=UA; TUN=novatvtest; PEER=192.0.2.1; IFACE=eth0; NET='192.0.2.254 eth0'; PRIMARY=unavailable; DIRECT=203.0.113.8; SOCKS=203.0.113.8; COUNTRY=UA; ROUTE=ok
 check_stop(){ :; }
 journal(){ :; }

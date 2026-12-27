@@ -6,6 +6,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 BASE=/var/lib/novatunnel-tv
 RUN="$BASE/run"
+TX="$BASE/.setup-transaction"
 FILES="xray aether hev catalog-tool controller.sh aether-masque.toml seed.json"
 die(){ REASON="$*"; exit 1; }
 early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 0; }
@@ -58,7 +59,10 @@ if [ ! -e "$BASE" ]; then mkdir -m 700 "$BASE" || early "Cannot create directory
 [ -d "$BASE" ] && [ "$(stat -c '%u:%a' "$BASE")" = 0:700 ] || early "Unsafe directory owner or permissions"
 for f in $FILES setup-error last-state; do [ ! -L "$BASE/$f" ] || early "Unexpected symbolic link"; done
 # Never overwrite any existing component or identity during first installation.
-for f in $FILES; do [ ! -e "$BASE/$f" ] || early "Existing or partial installation; use component update or recovery"; done
+[ ! -L "$TX" ] || early "Unsafe setup transaction"
+if [ ! -f "$TX" ]; then
+  for f in $FILES; do [ ! -e "$BASE/$f" ] || early "Existing or partial installation; use component update or recovery"; done
+fi
 mkdir "$RUN" 2>/dev/null || early "Another operation is active"
 # DETACHED WORKER
 case "$(uname -m)" in
@@ -66,14 +70,18 @@ case "$(uname -m)" in
   armv7l|armv7) ARCH=armv7; HELPER=catalog-tool-armv7; HELPER_SHA='@CATALOG_ARM_SHA@';;
   *) ARCH=unsupported;;
 esac
-W=""; A=""; COMMITTING=0; SUCCESS=0; REASON="Installation interrupted"
+W=""; OWN_STAGE=0; A=""; COMMITTING=0; SUCCESS=0; REASON="Installation interrupted"
 cleanup(){
   trap - EXIT INT TERM HUP
   if [ -n "$A" ]; then kill "$A" 2>/dev/null || true; wait "$A" 2>/dev/null || true; fi
-  if [ "$COMMITTING" = 1 ] && [ "$SUCCESS" = 0 ]; then
-    for f in $FILES; do rm -f "$BASE/$f"; done
+  if [ "$SUCCESS" = 1 ]; then
+    rm -f "$TX"
+    if [ -n "$W" ]; then rm -rf "$W"; fi
+  elif [ "$OWN_STAGE" = 1 ] && [ -n "$W" ] && [ ! -f "$W/manifest" ] && [ "$COMMITTING" = 0 ]; then
+    # No component was published. A normal failure can discard this stage.
+    if [ -f "$TX" ] && [ "$(cat "$TX")" = "${W##*/}" ]; then rm -f "$TX"; fi
+    rm -rf "$W"
   fi
-  if [ -n "$W" ]; then rm -rf "$W"; fi
   if [ "$SUCCESS" = 1 ]; then
     rm -f "$BASE/setup-error"
   else
@@ -134,13 +142,49 @@ P1=$((HELPER_K+XZIP_K+X_K))
 P2=$((HELPER_K+X_K+AZIP_K+A_K))
 P3=$((HELPER_K+X_K+A_K+H_K))
 PEAK=$P1; [ "$P2" -le "$PEAK" ] || PEAK=$P2; [ "$P3" -le "$PEAK" ] || PEAK=$P3
-require_space "$((PEAK+RESERVE))" setup
 SRC=""
 for d in /media/developer/apps/usr/palm/applications/com.novatunnel.tv/backend /media/cryptofs/apps/usr/palm/applications/com.novatunnel.tv/backend; do
   if [ -f "$d/controller.sh" ] && [ -f "$d/$HELPER" ] && [ -f "$d/seed.json" ]; then SRC="$d"; break; fi
 done
 [ -n "$SRC" ] || die "Bundled components not found"
+resume_commit(){
+  [ -f "$W/manifest" ] && [ ! -L "$W/manifest" ] || die "Missing setup checksum manifest"
+  [ "$(wc -l < "$W/manifest")" = 7 ] || die "Invalid setup checksum manifest"
+  for f in $FILES; do
+    HASH=$(awk -v f="$f" '$2==f&&NF==2{n++;v=$1}END{if(n==1)print v}' "$W/manifest")
+    printf '%s\n' "$HASH" | grep -Eq '^[0-9a-f]{64}$' || die "Invalid setup checksum manifest"
+    case "$f" in controller.sh) [ "$HASH" = '@CONTROLLER_SHA@' ] || die "Install package has changed; original version required";; catalog-tool) [ "$HASH" = "$HELPER_SHA" ] || die "Install package changed";; seed.json) [ "$HASH" = '@SEED_SHA@' ] || die "Install package changed";; esac
+    if [ -f "$BASE/$f" ] && [ ! -L "$BASE/$f" ] && [ ! -e "$W/$f" ]; then P="$BASE/$f"
+    elif [ -f "$W/$f" ] && [ ! -L "$W/$f" ] && [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ]; then P="$W/$f"
+    else die "Conflicting or missing setup component: $f"; fi
+    printf '%s  %s\n' "$HASH" "$P" | sha256sum -c - >/dev/null || die "Setup checksum mismatch: $f"
+  done
+  COMMITTING=1
+  for f in xray aether hev catalog-tool aether-masque.toml seed.json controller.sh; do
+    check_stop
+    if [ -f "$W/$f" ]; then mv "$W/$f" "$BASE/$f" || die "Component installation failed"; fi
+  done
+  [ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.33' ] || die "Controller version mismatch"
+  printf '%s\n' OFF > "$BASE/last-state"
+  sync
+  SUCCESS=1
+}
+if [ -f "$TX" ]; then
+  read -r STAGE EXTRA < "$TX" || die "Invalid setup transaction"
+  [ -z "$EXTRA" ] && printf '%s\n' "$STAGE" | grep -Eq '^\.setup\.[A-Za-z0-9]{6}$' || die "Invalid setup transaction"
+  W="$BASE/$STAGE"
+  [ -d "$W" ] && [ ! -L "$W" ] && [ "$(stat -c '%u:%a' "$W")" = 0:700 ] || die "Unsafe setup staging directory"
+  say FINISH
+  if [ -f "$W/manifest" ]; then resume_commit; exit 0; fi
+  for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Partial setup missing checksum manifest"; done
+  rm -rf "$W"; rm -f "$TX"; W=""
+fi
+require_space "$((PEAK+RESERVE))" setup
 W=$(mktemp -d "$BASE/.setup.XXXXXX")
+OWN_STAGE=1
+printf '%s\n' "${W##*/}" > "$W/transaction"
+mv "$W/transaction" "$TX"
+sync
 for f in controller.sh catalog-tool; do
   name="$f"; [ "$f" != catalog-tool ] || name="$HELPER"
   cp "$SRC/$name" "$W/$f" || die "Cannot copy bundled components"; chmod 700 "$W/$f"; done
@@ -215,9 +259,7 @@ check_stop
 require_space 32768 finish
 say FINISH
 for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installation changed concurrently"; done
-COMMITTING=1
-# Publish controller last: the UI cannot see an installed controller too early.
-for f in xray aether hev catalog-tool aether-masque.toml seed.json controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.30' ] || die "Controller version mismatch"
-printf '%s\n' OFF > "$BASE/last-state"
-SUCCESS=1
+# Commit only after the checksum journal is durable. Interrupted moves are resumed.
+(cd "$W" && sha256sum $FILES > manifest.tmp && mv manifest.tmp manifest) || die "Cannot write setup checksum manifest"
+sync
+resume_commit

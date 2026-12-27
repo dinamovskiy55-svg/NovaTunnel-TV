@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.32 — public alpha
+# NovaTunnel TV 0.9.33 — release
+
+## 0.9.33: Reliability and navigation fixes
+
+Resumable checksum-verified first installation, safe abandoned-session checks, reliable status and event logging, strict geolocation parsing, and remote list scrolling. Physical LG hardware validation remains necessary; IPv6 and DNS may bypass the tunnel.
 
 ## 0.9.32: VPN event journal
 

@@ -6,7 +6,7 @@ assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий т
 function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
  const elements={},calls=[],ownCalls=[],hbCalls=[],queue=[];let tick,keyHandler,visibilityHandler,phase=status,listing=initial,now=1700000000000,traffic='TRAFFIC|12000000|1000000',failStatus=0,ownFail=storage['test-own-fail']||'',failElevation=storage['test-elevate-fail']==='yes';
  function element(){return {disabled:false,hidden:false,style:{},attrs:{},children:[],_text:'',get textContent(){return this._text+this.children.map(x=>x.textContent).join(' ')},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(k,v){this.attrs[k]=v}}}
- const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn;if(name==='visibilitychange')visibilityHandler=fn},createElement:element};
+ const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();el.id=id;let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn;if(name==='visibilitychange')visibilityHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  if(uri==='luna://org.webosbrew.hbchannel.service/elevateService'){assert.equal(JSON.parse(payload).id,'com.novatunnel.tv.service');calls.push('elevate own');if(!failElevation)ownFail='';queue.push(()=>this.onservicecallback(JSON.stringify(failElevation?{returnValue:false,errorText:'denied'}:{returnValue:true})));return}
@@ -14,7 +14,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__SNAPSHOT_COMMAND__'?'snapshot':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);if(!isOwn)hbCalls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus--;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.30');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.33');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -22,7 +22,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.30\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.33\nAvailable RAM: 384 MiB';}
  else if(action==='history'){out=Array.from({length:20},(_,i)=>'2026-12-27T18:'+String(i).padStart(2,'0')+':00Z | EVENT '+i).join('\n');}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
@@ -262,7 +262,7 @@ console.log('Periodic proof preserves graph, restores only verified session and 
 
 let twoPhase=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');twoPhase.elements.server.onclick();twoPhase.elements.tabDiscovery.onclick();twoPhase.step(500);twoPhase.elements.discoverCountry.onclick();twoPhase.elements.discoverCountryRows.children[1].onclick();twoPhase.step(500);
 twoPhase.elements.discoverCheck.onclick();twoPhase.step(3000);assert.ok(twoPhase.calls.includes('scan DE discovery'));assert.match(twoPhase.elements.discoverNote.textContent,/Этап 2\/2/);assert.equal(twoPhase.elements.discoveryProgress.hidden,false);
-twoPhase.setPhase('OFF');twoPhase.step(2000);assert.match(twoPhase.elements.discoverNote.textContent,/Проверка завершена/);assert.equal(twoPhase.elements.discoveryProgress.hidden,true);
+twoPhase.elements.closeCountry.onclick();twoPhase.disconnect();twoPhase.step(2000);assert.match(twoPhase.elements.discoverNote.textContent,/Проверка остановлена/);assert.equal(twoPhase.elements.discoveryProgress.hidden,true);
 console.log('Discovery two-stage progress, live refresh and completion status verified');
 
 assert.equal(JSON.parse(fs.readFileSync('app/appinfo.json','utf8')).disableBackHistoryAPI,true);
@@ -291,3 +291,11 @@ assert.ok(logs.key(40));assert.ok(logs.elements.historyText.scrollTop>0);assert.
 assert.ok(logs.key(38));assert.equal(logs.elements.historyText.scrollTop,0);
 logs.key(461);assert.equal(logs.elements.journalPanel.hidden,true);assert.equal(logs.elements.toolsPanel.hidden,false);assert.equal(logs.doc.activeElement,logs.elements.history);
 console.log('Dedicated newest-first journal, arrow scrolling and Back verified');
+
+// During an active tunnel an otherwise read-only personal list remains scrollable.
+let scrollUi=scenario('00|0\nUA|5\nPERSONAL|1\nPRIVATE|1\nPERSONALROW|'+('a'.repeat(64))+'|DE|vless|NEW|0|0','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
+scrollUi.elements.server.onclick();scrollUi.elements.tabSavedServers.onclick();
+let readOnly=scrollUi.elements.personalRows;readOnly.clientHeight=100;readOnly.scrollHeight=600;readOnly.scrollTop=0;
+for(let i=0;i<20&&scrollUi.doc.activeElement!==readOnly;i++)scrollUi.key(40);
+assert.equal(scrollUi.doc.activeElement,readOnly);scrollUi.key(40);assert.ok(readOnly.scrollTop>0);
+console.log('Read-only list remote access and scroll verified');

@@ -19,7 +19,7 @@ class SetupTest(unittest.TestCase):
             root = pathlib.Path(d)
             base, src, files = (root/x for x in ("base","bundle","fixtures"))
             src.mkdir(); files.mkdir()
-            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.9.30;; status) echo OFF;; catalog) echo BACKEND\\|0.9.30;; esac\n")
+            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.9.33;; status) echo OFF;; catalog) echo BACKEND\\|0.9.33;; esac\n")
             (src/"catalog-tool").write_text("#!/bin/sh\nexit 0\n")
             (src/"catalog-tool-armv7").write_text("#!/bin/sh\nexit 0\n")
             (src/"seed.json").write_text("[]")
@@ -80,6 +80,23 @@ curl(){
             if mode=="small": mocks=mocks.replace("999998","40960")
             if mode=="route": mocks=mocks.replace("*) return 0;;","*) echo '0.0.0.0/1 dev novatvtest';;")
             shell=shell.replace("export PATH","export PATH\nFIXTURES="+shlex.quote(str(files))+"\n"+mocks)
+            if mode.startswith("crash"):
+                # Simulate hard power loss after an actual committed rename.
+                target={"crash_xray":"xray","crash_identity":"aether-masque.toml","crash_controller":"controller.sh"}[mode]
+                crash=shell.replace('mv "$W/$f" "$BASE/$f" || die "Component installation failed"; fi','mv "$W/$f" "$BASE/$f" || die "Component installation failed"; if [ "$f" = "'+target+'" ]; then kill -9 $$; fi; fi')
+                interrupted=subprocess.run(["sh","-c",crash],capture_output=True,text=True,timeout=20)
+                self.assertEqual(interrupted.returncode,-9,interrupted.stdout+interrupted.stderr)
+                self.assertTrue((base/".setup-transaction").exists())
+                self.assertTrue((base/target).exists())
+                # Probe must never advertise an installed controller while transaction remains.
+                probe=PROBE.replace("BASE=/var/lib/novatunnel-tv","BASE="+shlex.quote(str(base)))
+                probe=probe.replace('RUN="$BASE/run"','RUN="$BASE/run"\nid(){ echo 0; }\nstat(){ echo 0:700; }\nip(){ return 0; }')
+                out=subprocess.run(["sh","-c",probe,"sh","status"],capture_output=True,text=True,check=True)
+                self.assertTrue(out.stdout.startswith("SETUP_ERROR:"),out.stdout+out.stderr)
+                self.assertFalse((base/"run").exists(),out.stdout+out.stderr)
+                # Resume should not download or register again.
+                shell=shell.replace('curl(){','curl(){ return 99; }\nunused_curl(){',1)
+                mode="ok"
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=20)
             names=("xray","aether","hev","catalog-tool","controller.sh","aether-masque.toml","seed.json")
             if mode in ("ok","small"):
@@ -107,6 +124,9 @@ curl(){
             if mode in ("ok","small"): self.assertEqual(out,"OFF")
             elif mode in ("hash","warp","route","space"): self.assertTrue(out.startswith("SETUP_ERROR:"),out)
 
+    def test_interrupted_first_commit(self):self.run_case("crash_xray")
+    def test_interrupted_identity_commit(self):self.run_case("crash_identity")
+    def test_interrupted_controller_commit(self):self.run_case("crash_controller")
     def test_fresh_setup(self): self.run_case("ok")
     def test_armv7_setup(self): self.run_case("ok","armv7l")
     def test_wifi_arm64(self): self.run_case("ok","aarch64","wlan0")

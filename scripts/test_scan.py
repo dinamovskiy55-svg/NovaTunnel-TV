@@ -6,12 +6,13 @@ import subprocess
 import unittest
 
 SOURCE = pathlib.Path("controller.sh").read_text()
+TRACE_IP = "trace_ip() {"+SOURCE.split("trace_ip() {",1)[1].split("\n}",1)[0]+"\n}\n"
 FUNCTIONS = SOURCE.split("  fetch_probe() {", 1)[1].split("  # With no TUN", 1)[0]
 CLASSIFY = SOURCE.split("  classify_scan() {",1)[1].split('  # Freeze the candidate order',1)[0]
 
 class ScanTest(unittest.TestCase):
     def shell(self, body):
-        r=subprocess.run(["sh","-eu","-c",body], capture_output=True,text=True,timeout=10)
+        r=subprocess.run(["sh","-eu","-c",TRACE_IP+body], capture_output=True,text=True,timeout=10)
         self.assertEqual(r.returncode,0,r.stderr)
         return r.stdout.strip()
 
@@ -57,6 +58,11 @@ if mozilla_probe 18792; then exit 9; fi
 trace_fields 'ip=203.0.113.1
 loc=UA'
 [ "$PROBE_IP" = 203.0.113.1 ] && [ "$PROBE_LOC" = UA ]
+if trace_fields 'ip=999.0.113.1
+loc=UA'; then exit 10; fi
+if trace_fields 'ip=203.0.113.1
+ip=203.0.113.2
+loc=UA'; then exit 11; fi
 echo OK
 """
         self.assertEqual(self.shell(body),"OK")
