@@ -19,3 +19,5 @@ No kill switch, DNS/IPv6 enforcement or app exclusions. Direct traffic may occur
 0.9.8: optional live traffic display, ~500 ms sampling (2 s economy), light smoothing. Switch under Performance; disables automatic traffic polls without disabling VPN or manual tests. Backend 0.9.5 remains compatible.
 
 0.9.9: cheaper traffic sampling, adaptive 500–2000 ms foreground interval, reduced hidden UI polling, streaming catalog decoding. Tunnel watchdog unchanged. Stop VPN and update bundled components to 0.9.9.
+
+0.9.10: automatic bit/s, kbit/s and Mbit/s units independently for live download and upload; zero distinct from unavailable data. Backend 0.9.9 retained.

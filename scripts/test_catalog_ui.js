@@ -92,7 +92,7 @@ let live=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
 assert.equal(live.elements.liveDown.textContent,'—');
 live.step();assert.equal(live.elements.liveDown.textContent,'—');assert.ok(live.calls.includes('traffic'));
 live.setTraffic('TRAFFIC|24000000|1500000');live.step();assert.equal(live.elements.liveDown.textContent,'48.0');assert.equal(live.elements.liveUp.textContent,'2.0');
-live.step();assert.equal(live.elements.liveDown.textContent,'0.0');assert.equal(live.elements.liveUp.textContent,'0.0');
+live.step();assert.equal(live.elements.liveDown.textContent,'0');assert.equal(live.elements.liveUp.textContent,'0');
 live.setTraffic('TRAFFIC|1000|500');live.step();assert.equal(live.elements.liveDown.textContent,'—');
 live.setTraffic('TRAFFIC|2001000|500500');live.step();assert.equal(live.elements.liveDown.textContent,'8.0');assert.equal(live.elements.liveUp.textContent,'2.0');
 live.step(30000);assert.equal(live.elements.liveDown.textContent,'—');
@@ -104,7 +104,7 @@ eco.step();let count=eco.calls.filter(x=>x==='traffic').length;eco.step(500);eco
 console.log('Live traffic delta, idle, reset, invalid response, session and economy checks passed');
 
 let fast=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
-fast.step(500);let fastCount=fast.calls.filter(x=>x==='traffic').length;fast.setTraffic('TRAFFIC|12500000|1125000');fast.step(500);assert.equal(fast.calls.filter(x=>x==='traffic').length,fastCount+1);assert.equal(fast.elements.liveDown.textContent,'8.0');assert.equal(fast.elements.liveUp.textContent,'2.0');fast.setTraffic('TRAFFIC|13500000|1250000');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'13.2');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'0.0');
+fast.step(500);let fastCount=fast.calls.filter(x=>x==='traffic').length;fast.setTraffic('TRAFFIC|12500000|1125000');fast.step(500);assert.equal(fast.calls.filter(x=>x==='traffic').length,fastCount+1);assert.equal(fast.elements.liveDown.textContent,'8.0');assert.equal(fast.elements.liveUp.textContent,'2.0');fast.setTraffic('TRAFFIC|13500000|1250000');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'13.2');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'0');
 fast.elements.tools.onclick();fast.elements.tabPerformance.onclick();fast.elements.liveTrafficToggle.onclick();assert.equal(fast.elements.liveTraffic.hidden,true);assert.match(fast.elements.liveTrafficToggle.textContent,/выкл/);fast.elements.closeTools.onclick();let stoppedCount=fast.calls.filter(x=>x==='traffic').length;fast.step(500);fast.step(2000);assert.equal(fast.calls.filter(x=>x==='traffic').length,stoppedCount);assert.equal(fast.elements.state.textContent,'Подключено');
 fast.elements.tools.onclick();fast.elements.tabPerformance.onclick();fast.elements.liveTrafficToggle.onclick();fast.step(500);assert.equal(fast.elements.liveTraffic.hidden,false);assert.ok(fast.calls.filter(x=>x==='traffic').length>stoppedCount);
 let disabled=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789','OFF',false,false,{'nova-automation':'{"liveTraffic":false}'});
@@ -116,3 +116,19 @@ hidden.step(500);hidden.visibility(true);let trafficBefore=hidden.calls.filter(x
 hidden.step(2000);hidden.step(2000);assert.equal(hidden.calls.filter(x=>x==='traffic').length,trafficBefore);assert.equal(hidden.calls.filter(x=>x==='status').length,statusBefore);
 hidden.visibility(false);hidden.step(500);assert.ok(hidden.calls.filter(x=>x==='traffic').length>trafficBefore);assert.ok(hidden.calls.filter(x=>x==='status').length>statusBefore);
 console.log('Background UI polling throttles, resumes without VPN restart');
+
+let units=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
+units.step(1000);
+assert.equal(units.elements.liveDownUnit.textContent,'');
+units.setTraffic('TRAFFIC|12003822|1002096');units.step(1000);
+assert.equal(units.elements.liveDown.textContent,'30.6');assert.equal(units.elements.liveDownUnit.textContent,'Кбит/с');
+assert.equal(units.elements.liveUp.textContent,'16.8');assert.equal(units.elements.liveUpUnit.textContent,'Кбит/с');
+units.step(1000);assert.equal(units.elements.liveDown.textContent,'0');assert.equal(units.elements.liveDownUnit.textContent,'Бит/с');
+units.setTraffic('TRAFFIC|12003823|1002096');units.step(1000);
+assert.equal(units.elements.liveDown.textContent,'8');assert.equal(units.elements.liveDownUnit.textContent,'Бит/с');
+units.setTraffic('TRAFFIC|12253823|1002221');units.step(1000);
+assert.equal(units.elements.liveDown.textContent,'2.0');assert.equal(units.elements.liveDownUnit.textContent,'Мбит/с');
+assert.equal(units.elements.liveUp.textContent,'1.0');assert.equal(units.elements.liveUpUnit.textContent,'Кбит/с');
+units.setTraffic('TRAFFIC_ERROR');units.step(1000);
+assert.equal(units.elements.liveDown.textContent,'—');assert.equal(units.elements.liveDownUnit.textContent,'');
+console.log('Live traffic auto units, low traffic, zero, independent directions and unavailable data passed');
