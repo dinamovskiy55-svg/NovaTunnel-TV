@@ -3,7 +3,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 import os, shutil
 MOCK=r"""
-window.novaStatus="OFF";window.novaSaved=1;window.novaCalls=[];
+window.novaStatus="OFF";window.novaSaved=1;window.novaCalls=[];window.novaClose=0;window.close=function(){window.novaClose++};
 window.PalmServiceBridge=function(){
  this.call=function(uri,payload){
   var p=JSON.parse(payload),a=p.action||p.command;
@@ -108,6 +108,25 @@ with sync_playwright() as pw:
   page.locator("#closeCountry").click()
   page.locator("#openStats").click()
   fit("#statsPanel")
+  # Physical LG Back can be delivered straight to window, rather than a DOM element.
+  def lg_back():
+   page.evaluate("""() => {let e=new KeyboardEvent('keydown',{bubbles:true,cancelable:true});Object.defineProperty(e,'keyCode',{value:461});window.dispatchEvent(e)}""")
+  lg_back()
+  assert not page.locator("#statsPanel").is_visible()
+  assert not page.locator("#exitPanel").is_visible()
+  lg_back()
+  assert page.locator("#exitPanel").is_visible()
+  fit("#exitPanel")
+  lg_back()
+  assert not page.locator("#exitPanel").is_visible()
+  page.locator("#tools").click()
+  lg_back()
+  assert not page.locator("#toolsPanel").is_visible()
+  assert not page.locator("#exitPanel").is_visible()
+  lg_back()
+  page.locator("#confirmExit").click()
+  assert page.evaluate("window.novaClose") == 1
+  assert "stop" not in page.evaluate("window.novaCalls")
   assert not errors,(w,h,errors)
   print(f"{w}x{h}: dashboard, three server views, search/filter/add, import, settings, active VPN & statistics passed")
   page.close()

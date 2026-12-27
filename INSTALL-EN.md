@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.28 public alpha
+# NovaTunnel TV 0.9.29 public alpha
+
+## 0.9.29: remote Back navigation
+
+Back closes the current screen; only the dashboard opens the exit confirmation. Closing the interface leaves an active VPN untouched. Backend 0.9.28 is required.
 
 ## 0.9.28: discovery and VPN health
 

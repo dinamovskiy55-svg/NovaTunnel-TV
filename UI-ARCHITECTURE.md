@@ -1,4 +1,4 @@
-# NovaTunnel TV 0.9.28 interface map
+# NovaTunnel TV 0.9.29 interface map
 
 The interface is an ES5-compatible local webOS application. Its state machine and
 controller protocol requires backend 0.9.28. Discovery and active health checks were revised; initial VPN connection proof and routing safeguards are unchanged. The service allowlist additionally distinguishes automatic personal startup scans from manual quality scans.
@@ -32,3 +32,5 @@ functions. Root grants and route protection must not become implicit. No externa
 CI uses a mock Luna service to cover view navigation, import/replace safety,
 controller command gates, status, focus, server discovery and layout at
 960x540, 1280x720, 1920x1080. Real TV hardware and firmware remain unverified.
+
+Back handling follows LG's single-page guidance: appinfo disableBackHistoryAPI=true, key 461 closes only the topmost view, and only the dashboard opens an explicit exit confirmation. Closing the UI does not stop the VPN. https://webostv.developer.lge.com/develop/guides/back-button

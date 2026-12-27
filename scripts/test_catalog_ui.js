@@ -49,11 +49,11 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else throw Error(action);
  queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:out})));
  }}
- const ctx={Date:{now:()=>now},document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
+ let closes=0;const ctx={Date:{now:()=>now},document:doc,window:{PalmServiceBridge:Bridge,close(){closes++}},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
  if(startupMode&&!storage['nova-input-mode']){elements[startupMode==='pointer'?'modePointer':'modeRemote'].onclick()}drain();
- return {calls,ownCalls,hbCalls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v},failNextStatus(){failStatus=2},visibility(v){doc.hidden=v;visibilityHandler();drain()}};
+ return {calls,ownCalls,hbCalls,elements,doc,closed(){return closes},key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v},failNextStatus(){failStatus=2},visibility(v){doc.hidden=v;visibilityHandler();drain()}};
 }
 let s=scenario('00|0');assert.deepEqual(s.calls,['catalog','status','refresh-list']);s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
 s=scenario('00|0\nUA|5');assert.deepEqual(s.calls,['catalog','status']);s.click();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);s.step();assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
@@ -262,3 +262,15 @@ let twoPhase=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');twoPhase
 twoPhase.elements.discoverCheck.onclick();twoPhase.step(3000);assert.ok(twoPhase.calls.includes('scan DE discovery'));assert.match(twoPhase.elements.discoverNote.textContent,/Этап 2\/2/);assert.equal(twoPhase.elements.discoveryProgress.hidden,false);
 twoPhase.setPhase('OFF');twoPhase.step(2000);assert.match(twoPhase.elements.discoverNote.textContent,/Проверка завершена/);assert.equal(twoPhase.elements.discoveryProgress.hidden,true);
 console.log('Discovery two-stage progress, live refresh and completion status verified');
+
+assert.equal(JSON.parse(fs.readFileSync('app/appinfo.json','utf8')).disableBackHistoryAPI,true);
+let backUi=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');
+backUi.elements.server.onclick();backUi.elements.tabSavedServers.onclick();backUi.elements.openImport.onclick();
+assert.ok(backUi.key(461));assert.equal(backUi.elements.importPanel.hidden,true);assert.equal(backUi.elements.countryPanel.hidden,false);assert.equal(backUi.elements.exitPanel.hidden,true);
+assert.ok(backUi.key(461));assert.equal(backUi.elements.countryPanel.hidden,true);assert.equal(backUi.elements.exitPanel.hidden,true);
+backUi.elements.tools.onclick();backUi.elements.changeControl.onclick();assert.ok(backUi.key(461));assert.equal(backUi.elements.controlPanel.hidden,true);assert.equal(backUi.elements.toolsPanel.hidden,false);
+backUi.key(461);assert.equal(backUi.elements.toolsPanel.hidden,true);assert.equal(backUi.elements.exitPanel.hidden,true);
+backUi.elements.routeToggle.onclick();backUi.key(461);assert.equal(backUi.elements.routeDetails.hidden,true);assert.equal(backUi.elements.exitPanel.hidden,true);
+backUi.key(461);assert.equal(backUi.elements.exitPanel.hidden,false);assert.equal(backUi.doc.activeElement,backUi.elements.cancelExit);backUi.key(461);assert.equal(backUi.elements.exitPanel.hidden,true);assert.equal(backUi.closed(),0);
+backUi.connect();backUi.step();backUi.key(461);backUi.elements.confirmExit.onclick();assert.equal(backUi.closed(),1);assert.ok(!backUi.calls.includes('stop'));
+console.log('Physical Back navigates nested views, prompts only at home and close never stops VPN');
