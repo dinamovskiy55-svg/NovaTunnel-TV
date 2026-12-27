@@ -165,6 +165,17 @@ diagnostics)
     if [ -x "$BASE/xray" ] && [ ! -L "$BASE/xray" ]; then "$BASE/xray" version 2>/dev/null | head -n 1 | cut -c 1-160; fi
     if [ -x "$BASE/aether" ] && [ ! -L "$BASE/aether" ]; then "$BASE/aether" --version 2>/dev/null | head -n 1 | cut -c 1-160; fi
   fi
+  # Explicit diagnostics only: inspect own executable identities, never log relay
+  # arguments, credentials, or unrelated processes. RSS and cumulative CPU ticks
+  # are raw observations, not guessed instantaneous utilization percentages.
+  for PROC in /proc/[0-9]*; do
+    EXE=$(readlink "$PROC/exe" 2>/dev/null) || continue
+    case "$EXE" in "$BASE/xray"|"$BASE/aether"|"$BASE/hev")
+      CORE=${EXE##*/}; RSS=$(awk '$1=="VmRSS:"{print $2;exit}' "$PROC/status" 2>/dev/null)
+      TICKS=$(awk '{sub(/^.*\) /,"");if(NF>=13)print $12+$13}' "$PROC/stat" 2>/dev/null)
+      case "$RSS:$TICKS" in *[!0-9:]*|:*|*:) ;; *) printf 'Core %s: RSS %s KiB, CPU ticks %s\n' "$CORE" "$RSS" "$TICKS";; esac;;
+    esac
+  done
   echo 'Bundled HEV: 2.21.0 (installed binary version not independently queried)'
   echo 'IPv4 only; no kill switch or DNS/IPv6 enforcement.'
   exit 0 ;;
