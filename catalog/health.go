@@ -156,7 +156,7 @@ func readScanSpeed(path string,now int64)map[string]SpeedResult{
  if at>=out[v[0]].At{out[v[0]]=SpeedResult{at,rate}}
  };return out
 }
-func healthBounds(total,offset int)(int,int){if offset>=total{offset=0};end:=offset+200;if end>total{end=total};return offset,end}
+func healthBounds(total,offset int)(int,int){if offset>=total{offset=0};end:=offset+60;if end>total{end=total};return offset,end}
 func healthCommand(a []string){
  if len(a)<5||!cc.MatchString(a[3])||a[3]=="AA"||a[3]=="00"||(a[3]=="ZZ"&&!allowed(a[1],"health","scan-plan","scan-page")){fail()}
  p:=read(a[2]);h,reasons:=readHealthWithReasons(a[4]);now:=time.Now().Unix()
