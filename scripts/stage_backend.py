@@ -80,6 +80,7 @@ commands = {
     "__BUNDLED_SETUP_COMMAND__": shell_command(launch),
     "__CATALOG_COMMAND__": shell_command(probe, "catalog"),
     "__STATUS_COMMAND__": shell_command(probe, "status"),
+    "__SNAPSHOT_COMMAND__": shell_command(probe, "snapshot"),
     "__STOP_COMMAND__": shell_command(probe, "stop"),
 }
 p = app / "index.html"

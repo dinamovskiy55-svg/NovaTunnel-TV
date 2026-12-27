@@ -23,6 +23,18 @@ class MonitorTest(unittest.TestCase):
             (stats/"tx_bytes").write_text("1000000\n")
             self.assertEqual(call("status"),"ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789")
             self.assertEqual(call("traffic"),"TRAFFIC|12000000|1000000")
+            self.assertEqual(call("snapshot"),"SNAPSHOT|ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789\nTRAFFIC|12000000|1000000")
+            if pathlib.Path("/proc/sys/kernel/random/boot_id").exists():
+                boot=pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                ticks=pathlib.Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(") ",1)[1].split()[19]
+                (run/"owner").write_text(f"{os.getpid()} {boot} {ticks}\n")
+                self.assertIn("ON_IPV4",call("status"))
+                (run/"owner").write_text("corrupt\n")
+                self.assertEqual(call("status"),"ERROR: invalid worker state")
+                (run/"owner").write_text(f"{os.getpid()} {boot} 0\n")
+                self.assertEqual(call("status"),"ERROR: worker stopped; inspect routes before restart")
+                self.assertIn("TRAFFIC_ERROR",call("snapshot"))
+                (run/"owner").unlink()
             (stats/"rx_bytes").write_text("bad\n")
             self.assertEqual(call("traffic"),"TRAFFIC_ERROR")
             (stats/"rx_bytes").unlink()

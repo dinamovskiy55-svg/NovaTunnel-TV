@@ -13,10 +13,11 @@ window.PalmServiceBridge=function(){
   if(a==="stop")window.novaStatus="OFF";
   if(a==="discover-add "+id2)window.novaSaved=2;
   var output=a==="catalog"||a==="__CATALOG_COMMAND__"?
-    "00|0\nUA|9\nDE|3\nHEALTH|1\nPERSONAL|1\nDISCOVERY|1\nSUBSCRIPTIONS|1\nPRIVATE|"+window.novaSaved+"\nPERSONALROW|"+id+"|UA|vless|OK|120|1700000000"+(window.novaSaved===2?"\nPERSONALROW|"+id2+"|DE|trojan|NEW|0|0":"")+"\nBACKEND|0.9.28":
+    "00|0\nUA|9\nDE|3\nHEALTH|1\nPERSONAL|1\nDISCOVERY|1\nSUBSCRIPTIONS|1\nPRIVATE|"+window.novaSaved+"\nPERSONALROW|"+id+"|UA|vless|OK|120|1700000000"+(window.novaSaved===2?"\nPERSONALROW|"+id2+"|DE|trojan|NEW|0|0":"")+"\nBACKEND|0.9.30":
     a==="status"||a==="__STATUS_COMMAND__"?window.novaStatus:
+    (a==="snapshot"||a==="__SNAPSHOT_COMMAND__")?"SNAPSHOT|"+window.novaStatus+"\n"+(window.novaStatus.startsWith("ON_IPV4 ")?"TRAFFIC|12000000|1000000":"TRAFFIC_ERROR"):
     a==="traffic"?"TRAFFIC|12000000|1000000":
-    a==="diagnostics"?"Controller: 0.9.28\nDNS routes: 1 configured, 1 outside tunnel, 0 unknown":
+    a==="diagnostics"?"Controller: 0.9.30\nDNS routes: 1 configured, 1 outside tunnel, 0 unknown":
     a==="history"?"Test log":
     a==="discover-add "+id2?"DISCOVERY|ADDED":
     a==="discover-search"||a.indexOf("discover-list ")===0?

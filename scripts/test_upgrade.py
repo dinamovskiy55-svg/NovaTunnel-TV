@@ -1,5 +1,7 @@
 """Offline test of the actual bundled updater, with mock routes and private temp files."""
 import hashlib
+import os
+import shutil
 import pathlib
 import subprocess
 import tempfile
@@ -18,7 +20,7 @@ class UpgradeTest(unittest.TestCase):
             base.mkdir(mode=0o700)
             src.mkdir()
             old = b"#!/bin/sh\nprintf '%s\\n' 0.8.0\n"
-            new = b"#!/bin/sh\nprintf '%s\\n' 0.9.28\n"
+            new = b"#!/bin/sh\nprintf '%s\\n' 0.9.30\n"
             helper = b"#!/bin/sh\nexit 0\n"
             xray = b"#!/bin/sh\nprintf '%s\\n' 'Xray 26.12.22'\n"
             for name in ("controller.sh", "catalog-tool", "xray", "aether", "hev"):
@@ -56,33 +58,68 @@ class UpgradeTest(unittest.TestCase):
                 (src/"aether-arm64").write_bytes(b"corrupt")
             if mode=="corrupt":
                 (src/"catalog-tool").write_bytes(b"corrupt")
+            if mode in ("retain","lowspace"):
+                for n in range(4):
+                    backup=base/("backup."+"%06d"%n);backup.mkdir(mode=0o700)
+                    for name in ("controller.sh","catalog-tool","xray","aether","hev","seed.json","countries.json","personal.json"):
+                        shutil.copy2(base/name,backup/name)
+                    os.utime(backup,(100+n,100+n))
+                unknown=base/"backup.CUSTOM";unknown.mkdir(mode=0o700)
+                (unknown/"note.txt").write_text("do not remove")
+                (base/"private-alpha-backup").write_text(str(base/"backup.000003")+"\n")
             if mode=="busy":
                 (base/"run").mkdir()
             mocks = """
 id(){ echo 0; }
 uname(){ echo aarch64; }
 stat(){ echo 0:700; }
-ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
+sync(){ :; }
+ip(){ if [ "$1" = link ] && [ "$#" -gt 2 ]; then return 1; fi; return 0; }
 """
             mocks=mocks.replace("echo aarch64","echo "+arch)
             if mode=="movefail":
                 mocks += '\nmv(){ case "$2" in */base/aether) case "$1" in */.upgrade.*/aether) if [ ! -f "$BASE/.move-failed" ]; then touch "$BASE/.move-failed"; return 1; fi;; esac;; esac; command mv "$@"; }\n'
+            if mode=="lowspace":
+                mocks+="\ndf(){ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nmock 1000 900 100 90%% /\n'; }\n"
             if mode=="route":
                 mocks=mocks.replace("return 0; }","echo '0.0.0.0/1 dev novatvtest'; return 0; }")
             shell=shell.replace("export PATH","export PATH\n"+mocks)
+            if mode in ("crash","tamper"):
+                crash_shell=shell.replace("export PATH\n","export PATH\n"+'mv(){ command mv "$@" || return $?; case "$2" in */base/xray) kill -KILL $$;; esac; }\n',1)
+                crash=subprocess.run(["sh","-c",crash_shell],capture_output=True,text=True,timeout=10)
+                self.assertNotEqual(crash.returncode,0)
+                tx=base/".upgrade-transaction";self.assertTrue(tx.exists())
+                backup_name=tx.read_text().split()[0]
+                self.assertTrue((base/backup_name/"backup.sha256").exists())
+                self.assertEqual((base/"xray").read_bytes(),xray)
+                if mode=="tamper":(base/backup_name/"xray").write_bytes(b"tampered")
             p=subprocess.run(["sh","-c",shell],capture_output=True,text=True,timeout=10)
-            self.assertEqual(p.returncode==0,mode in ("ok","incremental"),p.stdout+p.stderr)
-            self.assertEqual((base/"controller.sh").read_bytes(),new if mode in ("ok","incremental") else old)
-            self.assertEqual((base/"catalog-tool").read_bytes(),helper if mode in ("ok","incremental") else old)
-            self.assertEqual((base/"xray").read_bytes(),xray if mode in ("ok","incremental") else old)
-            self.assertEqual((base/"aether").read_bytes(),aether if mode in ("ok","incremental") else old)
-            self.assertEqual((base/"hev").read_bytes(),hev if mode in ("ok","incremental") else old)
+            success=mode in ("ok","incremental","crash","retain")
+            self.assertEqual(p.returncode==0,success,p.stdout+p.stderr)
+            if mode=="tamper":
+                self.assertTrue((base/".upgrade-transaction").exists())
+                self.assertIn("recovery failed",p.stdout)
+                self.assertEqual((base/"aether-masque.toml").read_text(),"private identity")
+                return
+            self.assertFalse((base/".upgrade-transaction").exists())
+            if mode=="retain":
+                recognized=[q for q in base.glob("backup.*") if q.name!="backup.CUSTOM"]
+                self.assertEqual(len(recognized),2)
+                self.assertEqual((base/"backup.CUSTOM"/"note.txt").read_text(),"do not remove")
+            if mode=="lowspace":
+                self.assertIn("Not enough space",p.stdout)
+                self.assertEqual((base/"backup.CUSTOM"/"note.txt").read_text(),"do not remove")
+            self.assertEqual((base/"controller.sh").read_bytes(),new if success else old)
+            self.assertEqual((base/"catalog-tool").read_bytes(),helper if success else old)
+            self.assertEqual((base/"xray").read_bytes(),xray if success else old)
+            self.assertEqual((base/"aether").read_bytes(),aether if success else old)
+            self.assertEqual((base/"hev").read_bytes(),hev if success else old)
             self.assertEqual((base/"aether-masque.toml").read_text(),"private identity")
             self.assertEqual((base/"countries.json").read_text(),"existing catalog")
             self.assertEqual((base/"personal.json").read_text(),"existing private catalog")
             self.assertEqual((base/"dns-mode").read_text(),"OFF")
-            self.assertEqual((base/"seed.json").read_text(),"new seed" if mode in ("ok","incremental") else "old seed")
-            if mode in ("ok","incremental"):
+            self.assertEqual((base/"seed.json").read_text(),"new seed" if success else "old seed")
+            if success:
                 backup=pathlib.Path((base/"private-alpha-backup").read_text().strip())
                 self.assertEqual((backup/"controller.sh").read_bytes(),old)
                 self.assertEqual((backup/"aether").read_bytes(),aether if mode=="incremental" else old)
@@ -107,6 +144,10 @@ ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
     def test_existing_route(self): self.run_case("route")
     def test_rollback(self): self.run_case("rollback")
     def test_partial_move_rollback(self): self.run_case("movefail")
+    def test_power_loss_recovery(self): self.run_case("crash")
+    def test_tampered_backup_refuses_recovery(self): self.run_case("tamper")
+    def test_backup_retention(self): self.run_case("retain")
+    def test_low_space_abort(self): self.run_case("lowspace")
 
 if __name__=="__main__":
     unittest.main()

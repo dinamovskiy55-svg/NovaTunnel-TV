@@ -8,7 +8,7 @@ var probe=path.join(__dirname,'setup_probe.sh');
 var setup=path.join(__dirname,'setup_launch.sh'),upgrade=path.join(__dirname,'upgrade_fixed.sh');
 function allowed(a){
  if(typeof a!=='string'||a.length>16432||/[\r\n]/.test(a))return false;
- return /^(catalog|status|stop|traffic|diagnostics|history|setup-bundled|upgrade-bundled|next|refresh-list|refresh-live|refresh-live-status|subscription-status|personal-clear|discover-search|cancel-measure)$/.test(a)||
+ return /^(catalog|status|snapshot|stop|traffic|diagnostics|history|setup-bundled|upgrade-bundled|next|refresh-list|refresh-live|refresh-live-status|subscription-status|personal-clear|discover-search|cancel-measure)$/.test(a)||
  /^((?:start-long|start-protected) (?:00|[A-Z]{2})(?: [a-f0-9]{10})?|health [A-Z]{2}(?: [0-9]{1,5})?|scan [A-Z]{2}(?: personal| personal-auto| discovery)?|prune [A-Z]{2}|speed (?:quick|full)|net-test (?:latency|upload)|discover-list [0-9]{1,3}(?: (?:ALL|[A-Z]{2}) (?:ALL|OK) (?:COUNTRY|QUALITY|LATENCY))?|(?:discover-add|personal-delete) [a-f0-9]{64})$/.test(a)||
  /^personal-import [0-9a-f]{2,16384}$/.test(a)||/^subscription-request [0-9a-f]{2,4096}$/.test(a);
 }
@@ -23,7 +23,7 @@ service.register('request',function(message){
  var priority=(a==='stop'||a==='cancel-measure')&&/^(speed |net-test )/.test(running);
  if(priorityBusy||(running&&!priority)){respond({returnValue:false,notExecuted:true,errorText:'NovaTunnel service busy'});return;}
  // Only fixed package-owned scripts; the caller cannot supply a path or shell body.
- var args=a==='setup-bundled'?[setup]:a==='upgrade-bundled'?[upgrade]:(a==='catalog'||a==='status'||a==='stop')?[probe,a]:[controller].concat(a.split(' '));
+ var args=a==='setup-bundled'?[setup]:a==='upgrade-bundled'?[upgrade]:(a==='catalog'||a==='status'||a==='snapshot'||a==='stop')?[probe,a]:[controller].concat(a.split(' '));
  var timeout=a==='upgrade-bundled'?110000:a==='discover-search'?20000:(a.indexOf('speed ')===0||a.indexOf('net-test ')===0)?23000:12000;
  if(priority)priorityBusy=true;else running=a;
  function release(){if(priority)priorityBusy=false;else running='';}

@@ -75,7 +75,7 @@ jobs:
               fi
             done
             gh release upload "$CHANNEL" discovery.txt icon.png apps.json --clobber
-            gh release edit "$CHANNEL" --notes "NovaTunnel TV $VERSION Alpha ($CHANNEL). Two-stage discovery and speed shortlist, live results, independent active-VPN verification fallback and correct remote Back navigation; backend 0.9.28 required. DNS and LAN exceptions may bypass; TV hardware validation required."
+            gh release edit "$CHANNEL" --notes "NovaTunnel TV $VERSION Alpha ($CHANNEL). Journaled component recovery, bounded backup retention, process identity checks and combined status/traffic snapshot; backend 0.9.30 required. DNS and LAN exceptions may bypass; TV hardware validation required."
           else
             gh release create "$CHANNEL" "$IPK" "$ZIP" "$ZIP.sha256" discovery.txt icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — $CHANNEL" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/$CHANNEL/apps.json"
           fi

@@ -9,6 +9,40 @@ RUN="$BASE/run"
 FILES="xray aether hev catalog-tool controller.sh aether-masque.toml seed.json"
 die(){ REASON="$*"; exit 1; }
 early(){ printf 'SETUP_ERROR: %s\n' "$*"; exit 0; }
+
+# A PID by itself is not a process identity. Linux start ticks plus boot ID
+# make reuse after a crash/reboot distinguishable without killing anything.
+proc_identity() (
+  P="$1"
+  case "$P" in ''|*[!0-9]*) exit 1;; esac
+  [ "$P" -gt 1 ] 2>/dev/null || exit 1
+  B=""; read -r B < /proc/sys/kernel/random/boot_id 2>/dev/null || exit 1
+  case "$B" in *[!0-9a-fA-F-]*) exit 1;; esac
+  [ "${#B}" = 36 ] || exit 1
+  T=$(awk '{sub(/^.*\) /,""); if(NF>=20&&$20~/^[0-9]+$/)print $20}' "/proc/$P/stat" 2>/dev/null) || exit 1
+  case "$T" in ''|*[!0-9]*) exit 1;; esac
+  printf '%s %s %s\n' "$P" "$B" "$T"
+)
+write_run_identity() {
+  printf '%s\n' "$$" > "$RUN/pid" || return 1
+  # Some legacy firmware may not expose boot_id. Keep the legacy pid path
+  # rather than making an otherwise supported TV fail to connect.
+  IDENTITY=$(proc_identity "$$") || return 0
+  printf '%s\n' "$IDENTITY" > "$RUN/owner.tmp" && mv "$RUN/owner.tmp" "$RUN/owner" || return 1
+}
+# 0 = recorded owner differs (abandoned), 1 = match/legacy, 2 = invalid.
+# A malformed identity is never treated as proof of abandonment.
+owner_changed() (
+  [ -e "$RUN/owner" ] || [ -L "$RUN/owner" ] || exit 1
+  [ -f "$RUN/owner" ] && [ ! -L "$RUN/owner" ] || exit 2
+  read -r IP IB IT EXTRA < "$RUN/owner" || exit 2
+  [ -z "$EXTRA" ] && [ "$IP" = "$1" ] || exit 2
+  case "$IB" in *[!0-9a-fA-F-]*) exit 2;; esac
+  [ "${#IB}" = 36 ] || exit 2
+  case "$IT" in ''|*[!0-9]*) exit 2;; esac
+  CURRENT=$(proc_identity "$1") || exit 2
+  [ "$CURRENT" != "$IP $IB $IT" ]
+)
 # PREFLIGHT
 [ "$(id -u)" = 0 ] || early "Homebrew root service required"
 case "$(uname -m)" in
@@ -45,12 +79,12 @@ cleanup(){
   else
     printf '%s\n' "$REASON" > "$BASE/setup-error"
   fi
-  rm -f "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop"
+  rm -f "$RUN/owner" "$RUN/owner.tmp" "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop"
   rmdir "$RUN" || true
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-printf '%s\n' "$$" > "$RUN/pid"
+write_run_identity
 say(){ printf 'INSTALLING %s\n' "$1" > "$RUN/state.tmp"; mv "$RUN/state.tmp" "$RUN/state"; }
 check_stop(){ [ ! -e "$RUN/stop" ] || die "Installation cancelled"; }
 say CHECK
@@ -184,6 +218,6 @@ for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installat
 COMMITTING=1
 # Publish controller last: the UI cannot see an installed controller too early.
 for f in xray aether hev catalog-tool aether-masque.toml seed.json controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.28' ] || die "Controller version mismatch"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.30' ] || die "Controller version mismatch"
 printf '%s\n' OFF > "$BASE/last-state"
 SUCCESS=1

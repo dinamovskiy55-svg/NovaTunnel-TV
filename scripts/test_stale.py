@@ -16,6 +16,8 @@ class StaleTest(unittest.TestCase):
             (run/"pid").write_text("999999\n")
             (run/"state").write_text("ON_IPV4 U10 DE FRA 192.0.2.1 00\n")
             if mode=="upgrade":(run/"state").write_text("UPGRADING\n")
+            if mode=="transaction":
+                (run/"state").write_text("UPGRADING\n");(base/".upgrade-transaction").write_text("backup.aaaaaa .upgrade.bbbbbb\n")
             (base/"aether-masque.toml").write_text("identity")
             (base/"personal.json").write_text("personal")
             (base/"countries.json").write_text("catalog")
@@ -31,6 +33,13 @@ esac
             proc=root/"proc";proc.mkdir()
             (proc/"stat").write_text("btime 200\n")
             (proc/"1").mkdir();(proc/"1"/"stat").write_text("mock")
+            if mode=="reused_sameboot":
+                boot="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+                bpath=proc/"sys/kernel/random";bpath.mkdir(parents=True)
+                (bpath/"boot_id").write_text(boot+"\n")
+                (proc/"999999").mkdir()
+                (proc/"999999"/"stat").write_text("999999 (other) S "+"1 "*18+"500 0\n")
+                (run/"owner").write_text(f"999999 {boot} 100\n")
             if mode=="core":
                 (proc/"22").mkdir();(proc/"22"/"exe").symlink_to(base/"xray")
             if mode=="controller":
@@ -38,7 +47,7 @@ esac
             mocks="""
 id(){ echo 0; }
 stat(){ case "$2" in '%u:%a') echo 0:700;; %Y) if [ "$MODE" = reused ]; then echo 100; else echo 300; fi;; *) return 1;; esac; }
-kill(){ [ "$MODE" = reused ] || [ "$MODE" = normal ] || [ "$MODE" = alive ]; }
+kill(){ [ "$MODE" = reused ] || [ "$MODE" = reused_sameboot ] || [ "$MODE" = normal ] || [ "$MODE" = alive ]; }
 ip(){
   case "$*" in
     "link show") if [ "$MODE" = tun ]; then echo '3: novatvtest: <UP>'; fi;;
@@ -55,11 +64,13 @@ ip(){
             self.assertEqual(p.returncode,0,p.stderr)
             for name,expected in [("aether-masque.toml","identity"),("personal.json","personal"),("countries.json","catalog")]:
                 self.assertEqual((base/name).read_text(),expected)
-            recovered=mode in ("dead","reused")
+            recovered=mode in ("dead","reused","reused_sameboot")
             self.assertEqual(run.exists(),not recovered,p.stdout+p.stderr)
             if recovered:
                 self.assertEqual(p.stdout.strip(),"POWER_RECOVERED" if action=="status" else "OFF")
                 self.assertEqual((base/"last-state").read_text(),"OFF\n")
+            elif mode=="transaction":
+                self.assertEqual(p.stdout.strip(),"UPGRADE_RECOVERY_REQUIRED")
             elif action=="status" and mode=="normal":
                 self.assertIn("ON_IPV4",p.stdout)
             elif mode=="normal":
@@ -72,6 +83,8 @@ ip(){
     def test_dead_legacy_worker(self):self.run_case("dead")
     def test_reused_pid_after_reboot(self):self.run_case("reused")
     def test_reused_pid_status_not_on(self):self.run_case("reused","status")
+    def test_pid_reuse_same_boot(self):self.run_case("reused_sameboot","status")
+    def test_interrupted_transaction_status(self):self.run_case("transaction","status")
     def test_dead_session_auto_recovery(self):self.run_case("dead","status")
     def test_auto_recovery_refuses_uncertain(self):
         for mode in ("alive","route","tun","core","controller","ipfail","upgrade"):

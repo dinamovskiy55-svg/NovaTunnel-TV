@@ -49,3 +49,7 @@ console.log('Measurement stop/cancel priority and restricted protected start pas
 r=request('scan ZZ personal-auto');assert.deepEqual(calls[calls.length-1].args,['/var/lib/novatunnel-tv/controller.sh','scan','ZZ','personal-auto']);pending(null,'SCANNING ZZ 0 0');assert.equal(r[0].stdoutString,'SCANNING ZZ 0 0');
 assert.equal(request('scan ZZ personal-auto;id')[0].notExecuted,true);
 console.log('Restricted automatic personal scan action verified');
+
+r=request('snapshot');assert.deepEqual(calls[calls.length-1].args,['/service/setup_probe.sh','snapshot']);pending(null,'SNAPSHOT|OFF\nTRAFFIC_ERROR');assert.equal(r[0].stdoutString,'SNAPSHOT|OFF\nTRAFFIC_ERROR');
+assert.equal(request('snapshot;id')[0].notExecuted,true);
+console.log('Combined snapshot uses fixed read-only probe');

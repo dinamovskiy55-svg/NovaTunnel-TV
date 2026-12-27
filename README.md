@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.29 — public alpha
+# NovaTunnel TV 0.9.30 — public alpha
+
+## 0.9.30: internal reliability
+
+Component replacement uses a durable journal and a checksum-verified rollback copy. After a power loss, the recovery action checks that no VPN processes/routes remain, restores the old components and retries safely. Recognizable app backups are bounded to two; unknown folders, WARP identity and personal profiles are untouched. A combined local snapshot replaces separate status and traffic queries. Worker identity uses PID, boot ID and process start ticks where available. DNS/IPv6 routing remains unchanged. Update bundled backend to 0.9.30 while disconnected.
 
 ## 0.9.29: remote Back navigation
 
@@ -22,14 +26,14 @@ Update the app from normal Homebrew, disconnect VPN and update bundled component
 
 Normal feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json
 Preview feed (once published): https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew-preview/apps.json
-Use only one feed for the same app ID; to roll back use the old IPK and matching components while disconnected.
+Use only one feed for the same app ID; for rollback keep a version-specific old IPK and matching components while disconnected. The moving homebrew tag is not a version-pinned backup.
 
 Experimental VPN client for already rooted LG webOS TVs with a working Homebrew root service and TUN. Based on 0.9.1 plus public LAN/Wi-Fi route fixes. No user WARP identity or personal subscription is included.
 
 Install/update through the custom feed:
 https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json
 
-- WARP-only or explicitly selected public/personal exit; no automatic exit selection.
+- WARP-only or a chosen country/personal pool; the first verified candidate from the ranked shortlist is selected automatically, not a guaranteed fastest relay.
 - Xray 26.12.22, Aether 2.5.4 and HEV 2.21.0; architecture-specific ARM64/experimental ARMv7.
 - One mixed country scan: HTTPS reachability and country/IP proof, sequential time-limited download, retry only ambiguous candidates, non-destructive hiding. A healthy first pass uses one core launch. Throughput excludes time to first byte; at most 4 seconds total and 10 MB per candidate. Short/failed measurements may be unavailable.
 - Bundled public seed, cached catalog, optional daily refresh and one-shot HTTPS personal subscription import through verified WARP.

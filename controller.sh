@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.28: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.30: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -19,6 +19,40 @@ say() { printf '%s\n' "$*" > "$RUN/state.tmp" && mv "$RUN/state.tmp" "$RUN/state
 journal() (
   J="$BASE/events.log"; TMP="$BASE/.events.tmp"
   { if [ -f "$J" ]; then tail -n 199 "$J"; fi; printf "%s | %s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; } > "$TMP" && mv "$TMP" "$J" || true
+)
+
+# A PID by itself is not a process identity. Linux start ticks plus boot ID
+# make reuse after a crash/reboot distinguishable without killing anything.
+proc_identity() (
+  P="$1"
+  case "$P" in ''|*[!0-9]*) exit 1;; esac
+  [ "$P" -gt 1 ] 2>/dev/null || exit 1
+  B=""; read -r B < /proc/sys/kernel/random/boot_id 2>/dev/null || exit 1
+  case "$B" in *[!0-9a-fA-F-]*) exit 1;; esac
+  [ "${#B}" = 36 ] || exit 1
+  T=$(awk '{sub(/^.*\) /,""); if(NF>=20&&$20~/^[0-9]+$/)print $20}' "/proc/$P/stat" 2>/dev/null) || exit 1
+  case "$T" in ''|*[!0-9]*) exit 1;; esac
+  printf '%s %s %s\n' "$P" "$B" "$T"
+)
+write_run_identity() {
+  printf '%s\n' "$$" > "$RUN/pid" || return 1
+  # Some legacy firmware may not expose boot_id. Keep the legacy pid path
+  # rather than making an otherwise supported TV fail to connect.
+  IDENTITY=$(proc_identity "$$") || return 0
+  printf '%s\n' "$IDENTITY" > "$RUN/owner.tmp" && mv "$RUN/owner.tmp" "$RUN/owner" || return 1
+}
+# 0 = recorded owner differs (abandoned), 1 = match/legacy, 2 = invalid.
+# A malformed identity is never treated as proof of abandonment.
+owner_changed() (
+  [ -e "$RUN/owner" ] || [ -L "$RUN/owner" ] || exit 1
+  [ -f "$RUN/owner" ] && [ ! -L "$RUN/owner" ] || exit 2
+  read -r IP IB IT EXTRA < "$RUN/owner" || exit 2
+  [ -z "$EXTRA" ] && [ "$IP" = "$1" ] || exit 2
+  case "$IB" in *[!0-9a-fA-F-]*) exit 2;; esac
+  [ "${#IB}" = 36 ] || exit 2
+  case "$IT" in ''|*[!0-9]*) exit 2;; esac
+  CURRENT=$(proc_identity "$1") || exit 2
+  [ "$CURRENT" != "$IP $IB $IT" ]
 )
 valid_slot() { case "$1" in 00|[A-Z][A-Z]) return 0;; *) return 1;; esac; }
 # Local evidence only: no external traffic outside the tunnel.
@@ -55,7 +89,10 @@ read_status() {
       PID=""
       read -r PID < "$RUN/pid" 2>/dev/null || true
       case "$PID" in ''|*[!0-9]*) STATUS="ERROR: invalid worker state"; return;; esac
+      [ "$PID" -gt 1 ] 2>/dev/null || { STATUS="ERROR: invalid worker state"; return; }
       if ! kill -0 "$PID" 2>/dev/null; then STATUS="ERROR: worker stopped; inspect routes before restart"; return; fi
+      owner_changed "$PID"; OWNER_RESULT=$?
+      case "$OWNER_RESULT" in 0) STATUS="ERROR: worker stopped; inspect routes before restart"; return;; 2) STATUS="ERROR: invalid worker state"; return;; esac
     fi
     if [ -f "$RUN/stop" ]; then STATUS=STOP_REQUESTED
     elif [ -f "$RUN/state" ]; then STATUS=""; read -r STATUS < "$RUN/state" 2>/dev/null || true; [ -n "$STATUS" ] || STATUS=STARTING
@@ -130,13 +167,19 @@ route_report() {
   if [ -f "$RUN/guard-request" ]; then echo 'Reconnect guard: requested; check route results'; else echo 'Reconnect guard: off'; fi
 }
 
+# A partial component transaction must be repaired before any network mutation.
+if [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ]; then
+  case "${1:-status}" in start|start-long|start-protected|scan|refresh-list|discover-search|discover-add|personal-import|personal-clear|personal-delete|subscription-request|refresh-live)
+    echo "ERROR: component recovery required"; exit 0;;
+  esac
+fi
 case "${1:-status}" in
 version)
-  echo 0.9.28
+  echo 0.9.30
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.28'
+  echo 'BACKEND|0.9.30'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -160,9 +203,9 @@ discover-search|discover-list|discover-add)
     exit 0
   fi
   mkdir "$RUN" 2>/dev/null || { echo 'DISCOVERY|BUSY'; exit 0; }
-  printf '%s\n' "$$" > "$RUN/pid"
+  write_run_identity
   say DISCOVERING
-  finish_discovery(){ rm -f "$RUN/discovery.txt" "$RUN/discovery.new" "$RUN/personal.new" "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop"; rmdir "$RUN" || true; }
+  finish_discovery(){ rm -f "$RUN/discovery.txt" "$RUN/discovery.new" "$RUN/personal.new" "$RUN/owner" "$RUN/owner.tmp" "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop"; rmdir "$RUN" || true; }
   trap finish_discovery EXIT
   trap 'exit 1' INT TERM HUP
   FREE=$(df -Pk "$BASE" | awk 'END{print $4}')
@@ -212,13 +255,20 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.28\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.30\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
   printf 'IPv4 gateway/interface: %s\n' "${DNET:-unavailable}"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
   df -Pk "$BASE" | awk 'END{if($4 ~ /^[0-9]+$/)printf "Available storage: %.0f MiB\n",$4/1024}'
+  BACKUPS=0
+  for D in "$BASE"/backup.??????; do
+    [ -d "$D" ] && [ ! -L "$D" ] || continue
+    printf '%s\n' "${D##*/}" | grep -Eq '^backup\.[A-Za-z0-9]{6}$' || continue
+    BACKUPS=$((BACKUPS+1))
+  done
+  printf 'Backup directories: %s (retention: two recognized copies)\n' "$BACKUPS"
   if [ "$PUBLIC" = "$BASE/seed.json" ]; then echo "Catalog: bundled public seed"; elif [ -s "$PUBLIC" ]; then echo "Catalog: cached public list"; else echo "Catalog: unavailable"; fi
   for f in xray aether hev catalog-tool; do
     if [ -x "$BASE/$f" ] && [ ! -L "$BASE/$f" ]; then printf '%s: present\n' "$f"; else printf '%s: missing or unsafe\n' "$f"; fi
@@ -286,7 +336,7 @@ scan-worker)
   case "$SCAN_MODE" in mixed|quick|speed|full|personal|personal-auto|discovery) ;; *) exit 1;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || exit 1
   if [ "$SLOT" = ZZ ]; then { [ "$SCAN_MODE" = personal ] || [ "$SCAN_MODE" = personal-auto ]; } || exit 1; else [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != personal-auto ] || exit 1; fi
-  printf '%s\n' "$$" > "$RUN/pid" ;;
+  write_run_identity ;;
 subscription-request)
   [ "$#" = 2 ] || { echo 'SUB|INVALID'; exit 0; }
   S=$(/bin/sh "$SELF" status)
@@ -329,11 +379,11 @@ refresh-list)
   exit 0 ;;
 refresh-worker)
   [ -d "$RUN" ] || exit 1
-  printf '%s\n' "$$" > "$RUN/pid"
+  write_run_identity
   RESULT="ERROR: list download or parse failed"
   finish_refresh() {
     printf '%s\n' "$RESULT" > "$BASE/last-state"
-    rm -f "$RUN/links.txt" "$RUN/countries.new" "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log"
+    rm -f "$RUN/links.txt" "$RUN/countries.new" "$RUN/owner" "$RUN/owner.tmp" "$RUN/pid" "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log"
     rmdir "$RUN" || true
   }
   trap finish_refresh EXIT
@@ -481,14 +531,25 @@ speed)
   [ -n "$RATE" ] || { echo "SPEED_ERROR: invalid response"; exit 0; }
   printf 'SPEED|%s|%s|%s|%s\n' "$KEY" "$RATE" "$STREAMS" "$((STREAMS*BYTES/1000000))"
   exit 0 ;;
-traffic)
+traffic|snapshot)
   read_status
-  case "$STATUS" in ON_IPV4\ *) ;; *) echo 'TRAFFIC_ERROR'; exit 0;; esac
-  # Shell builtins: no recursive controller launch or external cat per sample.
-  RX=""; TX=""
-  if ! read -r RX < "/sys/class/net/$TUN/statistics/rx_bytes" 2>/dev/null || ! read -r TX < "/sys/class/net/$TUN/statistics/tx_bytes" 2>/dev/null; then echo 'TRAFFIC_ERROR'; exit 0; fi
-  case "$RX:$TX" in *[!0-9:]*|:*|*:) echo 'TRAFFIC_ERROR'; exit 0;; esac
-  printf 'TRAFFIC|%s|%s\n' "$RX" "$TX"
+  case "$STATUS" in ON_IPV4\ *) ;;
+    *) [ "$1" != snapshot ] || printf 'SNAPSHOT|%s\n' "$STATUS"; echo 'TRAFFIC_ERROR'; exit 0;;
+  esac
+  RX=""; TX=""; VALID=1
+  if ! read -r RX < "/sys/class/net/$TUN/statistics/rx_bytes" 2>/dev/null || ! read -r TX < "/sys/class/net/$TUN/statistics/tx_bytes" 2>/dev/null; then VALID=0; fi
+  case "$RX:$TX" in *[!0-9:]*|:*|*:) VALID=0;; esac
+  # If the worker changed state during the local sample, don't attach the
+  # counters to the previous status. The next sample can resume cleanly.
+  if [ "$1" = snapshot ]; then
+    CHECK=""; read -r CHECK < "$RUN/state" 2>/dev/null || true
+    if [ -f "$RUN/stop" ]; then STATUS=STOP_REQUESTED; VALID=0
+    elif [ "$CHECK" != "$STATUS" ]; then
+      read_status; VALID=0
+    fi
+    printf 'SNAPSHOT|%s\n' "$STATUS"
+  fi
+  if [ "$VALID" = 1 ]; then printf 'TRAFFIC|%s|%s\n' "$RX" "$TX"; else echo TRAFFIC_ERROR; fi
   exit 0 ;;
 status)
   read_status
@@ -541,7 +602,7 @@ supervisor)
   [ -d "$RUN" ] || exit 1
   SLOT="$2"
   valid_slot "$SLOT" || exit 1
-  printf '%s\n' "$$" > "$RUN/pid"
+  write_run_identity
   RESULT="ERROR: recovery supervisor stopped"
   POWER_WATCH=""
   finish_supervisor() {
@@ -557,7 +618,7 @@ supervisor)
     rm -f "$RUN/power-off" "$RUN/auto-offset"
     journal "SESSION_END $RESULT"
     printf '%s\n' "$RESULT" > "$BASE/last-state"
-    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed" "$RUN/pin" "$RUN/next" "$RUN/recent.tmp" "$RUN/live-request" "$RUN/live-state" "$RUN/live-links" "$RUN/live-catalog" "$RUN/entry-avoid" "$RUN/entry-last.tmp" "$RUN/sub-request" "$RUN/sub-state" "$RUN/sub-body" "$RUN/sub-new" "$RUN/sub-http"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/owner" "$RUN/owner.tmp" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed" "$RUN/pin" "$RUN/next" "$RUN/recent.tmp" "$RUN/live-request" "$RUN/live-state" "$RUN/live-links" "$RUN/live-catalog" "$RUN/entry-avoid" "$RUN/entry-last.tmp" "$RUN/sub-request" "$RUN/sub-state" "$RUN/sub-body" "$RUN/sub-new" "$RUN/sub-http"
     rmdir "$RUN" || true
   }
   trap finish_supervisor EXIT
@@ -631,7 +692,7 @@ worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${3:-00}"
   valid_slot "$SLOT" || exit 1
-  if [ "${4:-}" != supervised ]; then printf '%s\n' "$$" > "$RUN/pid"; fi ;;
+  if [ "${4:-}" != supervised ]; then write_run_identity; fi ;;
 *) echo "ERROR: unknown action"; exit 1 ;;
 esac
 A="" X="" H="" P="" R1="" R2="" L="" B=""
@@ -727,7 +788,7 @@ cleanup() {
     printf '%s\n' "$FAIL" > "$RUN/session-result"
   else
     printf '%s\n' "$FAIL" > "$BASE/last-state"
-    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/entry-avoid" "$RUN/entry-last.tmp"
+    rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/owner" "$RUN/owner.tmp" "$RUN/pid" "$RUN/entry-avoid" "$RUN/entry-last.tmp"
     rmdir "$RUN" || true
   fi
 }

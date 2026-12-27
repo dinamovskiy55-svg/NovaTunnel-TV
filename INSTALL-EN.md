@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.29 public alpha
+# NovaTunnel TV 0.9.30 public alpha
+
+## 0.9.30: internal reliability
+
+Component replacement uses a durable journal and a checksum-verified rollback copy. After a power loss, the recovery action checks that no VPN processes/routes remain, restores the old components and retries safely. Recognizable app backups are bounded to two; unknown folders, WARP identity and personal profiles are untouched. A combined local snapshot replaces separate status and traffic queries. Worker identity uses PID, boot ID and process start ticks where available. DNS/IPv6 routing remains unchanged. Update bundled backend to 0.9.30 while disconnected.
 
 ## 0.9.29: remote Back navigation
 
@@ -22,15 +26,15 @@ Update the app from normal Homebrew, disconnect VPN and update bundled component
 
 Normal feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json
 Preview feed (once published): https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew-preview/apps.json
-Use only one feed for the same app ID; to roll back use the old IPK and matching components while disconnected.
+Use only one feed for the same app ID; for rollback keep a version-specific old IPK and matching components while disconnected. The moving homebrew tag is not a version-pinned backup.
 
 Already rooted compatible LG webOS, functioning Homebrew root service, TUN, ARM64 or experimental ARMv7 and one IPv4 gateway over ethN or wlanN required. Wi-Fi is experimental.
 
 Add https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json or install the verified IPK. For the ZIP run sha256sum -c SHA256SUMS. Disconnect VPN before upgrade, retain the previous IPK, and preserve the application and WARP identity. Use Install VPN on a fresh TV or Update components on an existing installation. Fresh setup requires GitHub and WARP access. Free space checks include backup requirements. Do not use the old SSH backend installer.
 
-Test WARP-only first, then choose a country and an individual relay. Automatic selection is bounded to the chosen country; no cross-country fallback. Manual scans run with VPN disconnected, one profile at a time. One mixed scan with HTTPS and country/IP proof, a download capped at 4 seconds total and 10 MB per verified candidate, and retries for ambiguous results. Body throughput excludes time to first byte; insufficient measurements are unavailable. Sort/filter is page-local. Personal HTTPS subscriptions import once, up to 32 supported profiles.
+Test WARP-only first, then choose a country or personal pool. Automatic selection tests the ranked shortlist and uses its first country-verified working relay, not necessarily the fastest of every configuration; no cross-country fallback. Manual scans run with VPN disconnected, one profile at a time: HTTPS and country/IP verification, retries for ambiguous results, then bounded speed measurements of up to eight best candidates. Body throughput excludes time to first byte; insufficient measurements are unavailable. Sort/filter is page-local. Personal HTTPS subscriptions import once, up to 32 supported profiles.
 
-If a worker crashes, press Stop. If processes or routes remain, power-cycle the TV and press Stop again. The new UI can release an abandoned legacy session after checking that no VPN interface, routes or processes remain. If recovery is refused, request diagnosis rather than deleting routes or credentials. Backups are under /var/lib/novatunnel-tv/backup.* and the most recent pointer is private-alpha-backup. Rollback requires matching old components and IPK; never roll back an active connection. Power-loss recovery is not guaranteed.
+If a worker crashes, press Stop. If processes or routes remain, power-cycle the TV and press Stop again. The new UI can release an abandoned legacy session after checking that no VPN interface, routes or processes remain. If recovery is refused, request diagnosis rather than deleting routes or credentials. Backups are under /var/lib/novatunnel-tv/backup.* and the most recent pointer is private-alpha-backup. Rollback requires matching old components and IPK; never roll back an active connection. For interrupted 0.9.30 component upgrades, use the contextual Recover components action; the updater validates the recorded backup and refuses recovery if VPN processes or routes may remain. Physical power-loss behavior still requires device testing.
 
 No full kill switch or general DNS/IPv6 enforcement or app exclusions. Direct traffic may occur when reconnecting. Public relays are untrusted. Hardware testing is still needed for Wi-Fi and older firmware.
 

@@ -10,11 +10,11 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  if(uri==='luna://org.webosbrew.hbchannel.service/elevateService'){assert.equal(JSON.parse(payload).id,'com.novatunnel.tv.service');calls.push('elevate own');if(!failElevation)ownFail='';queue.push(()=>this.onservicecallback(JSON.stringify(failElevation?{returnValue:false,errorText:'denied'}:{returnValue:true})));return}
- const isOwn=uri==='luna://com.novatunnel.tv.service/request';if(isOwn){const a=JSON.parse(payload).action;ownCalls.push(a);if(ownFail){const cold=ownFail==='cold';if(cold)ownFail='';queue.push(()=>this.onservicecallback(JSON.stringify(cold?{returnValue:false,errorText:'service starting'}:{returnValue:false,notExecuted:true,errorCode:'ROOT_REQUIRED',errorText:'NovaTunnel service is not elevated'})));return;}payload=JSON.stringify({command:a==='catalog'?'__CATALOG_COMMAND__':a==='status'?'__STATUS_COMMAND__':a==='stop'?'__STOP_COMMAND__':a==='setup-bundled'?'__BUNDLED_SETUP_COMMAND__':a==='upgrade-bundled'?'__BUNDLED_UPGRADE_COMMAND__':'controller.sh '+a});}
- const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);if(!isOwn)hbCalls.push(action);
+ const isOwn=uri==='luna://com.novatunnel.tv.service/request';if(isOwn){const a=JSON.parse(payload).action;ownCalls.push(a);if(ownFail){const cold=ownFail==='cold';if(cold)ownFail='';queue.push(()=>this.onservicecallback(JSON.stringify(cold?{returnValue:false,errorText:'service starting'}:{returnValue:false,notExecuted:true,errorCode:'ROOT_REQUIRED',errorText:'NovaTunnel service is not elevated'})));return;}payload=JSON.stringify({command:a==='catalog'?'__CATALOG_COMMAND__':a==='status'?'__STATUS_COMMAND__':a==='snapshot'?'__SNAPSHOT_COMMAND__':a==='stop'?'__STOP_COMMAND__':a==='setup-bundled'?'__BUNDLED_SETUP_COMMAND__':a==='upgrade-bundled'?'__BUNDLED_UPGRADE_COMMAND__':'controller.sh '+a});}
+ const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__SNAPSHOT_COMMAND__'?'snapshot':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);if(!isOwn)hbCalls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus--;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.28');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.30');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -22,7 +22,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.28\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.30\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -33,6 +33,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='start-long UA'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.2 UA 012345678c';}
  else if(action==='speed full')out='SPEED|0123456789|123|4|20';
  else if(action==='speed quick')out='SPEED|0123456789|100|2|5';
+ else if(action==='snapshot')out='SNAPSHOT|'+phase+'\n'+(phase.startsWith('ON_IPV4 ')?traffic:'TRAFFIC_ERROR');
  else if(action==='traffic')out=traffic;
  else if(action==='net-test upload')out='UPLOAD|256|5';
  else if(action==='net-test latency')out='LATENCY|180|120|240|3';
@@ -66,7 +67,7 @@ s=scenario('00|0\nUA|5','OFF','OFF',true);assert.equal(s.elements.long.disabled,
 s=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00','OFF',true);assert.equal(s.elements.upgrade.disabled,true);
 s=scenario('00|0\nHEALTH|1\nUA|4');s.elements.browseHealth.onclick();s.step();assert.equal(s.elements.healthRows.children.length,4);s.elements.healthRows.children[0].onclick();assert.match(s.elements.manualChoice.textContent,/0123456789/);s.connect();assert.ok(s.calls.includes('start-long UA 0123456789'));s.step();assert.match(s.elements.subtitle.textContent,/0123456789/);s.disconnect();s.step();s.elements.browseHealth.onclick();s.step();assert.ok(!s.calls.includes('start-long UA'));
 s=scenario('','SETUP_REQUIRED','OFF',false,true);assert.equal(s.elements.setup.hidden,false);assert.equal(s.elements.setup.disabled,false);assert.equal(s.elements.long.disabled,true);s.elements.setup.onclick();s.step();assert.ok(s.calls.includes('setup-bundled'));assert.equal(s.elements.state.textContent,'Установка VPN…');assert.equal(s.elements.setup.disabled,true);s.step();assert.equal(s.elements.state.textContent,'Установка VPN…');assert.equal(s.elements.setup.disabled,true);s.step();assert.equal(s.elements.setup.hidden,true);assert.equal(s.elements.long.disabled,false);assert.match(s.elements.upgradeNote.textContent,/VPN установлен/);
-s=scenario('00|0\nHEALTH|1\nUA|4','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');s.elements.openStats.onclick();s.step();s.elements.measure.onclick();s.step();assert.ok(s.calls.includes('speed full'));assert.match(s.elements.metrics.textContent,/12.3 Мбит/);assert.match(s.elements.speedMetric.textContent,/12.3/);assert.match(s.elements.speedMeta.textContent,/4 потока/);s.elements.measureQuick.onclick();s.step();assert.ok(s.calls.includes('speed quick'));assert.match(s.elements.speedMetric.textContent,/10.0/);assert.match(s.elements.speedMeta.textContent,/2 потока/);assert.ok(s.calls.includes('traffic'));assert.equal(s.elements.rxMetric.textContent,'12.0 МБ');assert.equal(s.elements.txMetric.textContent,'1.0 МБ');assert.match(s.elements.speedMetric.textContent,/10.0/);s.elements.closeStats.onclick();s.disconnect();s.step();s.elements.browseHealth.onclick();s.step();s.elements.healthRows.children[0].onclick();s.elements.browseHealth.onclick();s.step();s.elements.starRelay.onclick();s.elements.filterFav.onclick();assert.equal(s.elements.healthRows.children.length,1);assert.match(s.elements.manualChoice.textContent,/★/);assert.match(s.elements.healthRows.children[0].children[1].textContent,/история 3\/4/);
+s=scenario('00|0\nHEALTH|1\nUA|4','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');s.elements.openStats.onclick();s.step();s.elements.measure.onclick();s.step();assert.ok(s.calls.includes('speed full'));assert.match(s.elements.metrics.textContent,/12.3 Мбит/);assert.match(s.elements.speedMetric.textContent,/12.3/);assert.match(s.elements.speedMeta.textContent,/4 потока/);s.elements.measureQuick.onclick();s.step();assert.ok(s.calls.includes('speed quick'));assert.match(s.elements.speedMetric.textContent,/10.0/);assert.match(s.elements.speedMeta.textContent,/2 потока/);assert.ok(s.calls.includes('snapshot'));assert.equal(s.elements.rxMetric.textContent,'12.0 МБ');assert.equal(s.elements.txMetric.textContent,'1.0 МБ');assert.match(s.elements.speedMetric.textContent,/10.0/);s.elements.closeStats.onclick();s.disconnect();s.step();s.elements.browseHealth.onclick();s.step();s.elements.healthRows.children[0].onclick();s.elements.browseHealth.onclick();s.step();s.elements.starRelay.onclick();s.elements.filterFav.onclick();assert.equal(s.elements.healthRows.children.length,1);assert.match(s.elements.manualChoice.textContent,/★/);assert.match(s.elements.healthRows.children[0].children[1].textContent,/история 3\/4/);
 s=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-automation':'{"connect":true}'});assert.ok(s.calls.includes('start-long 00'));s.step();s.disconnect();s.step();assert.equal(s.calls.filter(x=>x==='start-long 00').length,1);
 s=scenario('00|0\nUA|5','OFF','OFF',false,false,{'nova-automation':'{"refresh":true}'});assert.ok(s.calls.includes('refresh-list'));s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);
 s=scenario('00|0\nLIVE_REFRESH|1\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');s.click();assert.ok(s.calls.includes('refresh-live'));assert.equal(s.elements.state.textContent,'Подключено');s.step();assert.equal(s.elements.state.textContent,'Подключено');assert.ok(s.calls.includes('refresh-live-status'));assert.match(s.elements.serverNote.textContent,/Список обновлён/);assert.equal(s.calls.filter(x=>x==='stop').length,0);
@@ -100,7 +101,7 @@ console.log('Startup mode selection and switching passed');
 
 let live=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
 assert.equal(live.elements.liveDown.textContent,'—');
-live.step();assert.equal(live.elements.liveDown.textContent,'—');assert.ok(live.calls.includes('traffic'));
+live.step();assert.equal(live.elements.liveDown.textContent,'—');assert.ok(live.calls.includes('snapshot'));
 live.setTraffic('TRAFFIC|24000000|1500000');live.step();assert.equal(live.elements.liveDown.textContent,'48.0');assert.equal(live.elements.liveUp.textContent,'2.0');
 live.step();assert.equal(live.elements.liveDown.textContent,'0');assert.equal(live.elements.liveUp.textContent,'0');
 live.setTraffic('TRAFFIC|1000|500');live.step();assert.equal(live.elements.liveDown.textContent,'—');
@@ -110,21 +111,21 @@ live.setTraffic('TRAFFIC_ERROR');live.step();assert.equal(live.elements.liveDown
 live.setTraffic('TRAFFIC|3000000|600000');live.step();live.setTraffic('TRAFFIC|4000000|700000');live.setPhase('ON_IPV4 U1 DE FRA 203.0.113.2 DE 012345678a');live.step();assert.equal(live.elements.liveDown.textContent,'—');
 live.setPhase('OFF');live.step();assert.equal(live.elements.liveDown.textContent,'—');assert.equal(live.elements.rxMetric.textContent,'—');
 let eco=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789','OFF',false,false,{'nova-automation':'{"economy":true}'});
-eco.step();let count=eco.calls.filter(x=>x==='traffic').length;eco.step(500);eco.step(500);assert.ok(eco.calls.filter(x=>x==='traffic').length>count);
+eco.step();let count=eco.calls.filter(x=>x==='snapshot').length;eco.step(500);eco.step(500);assert.ok(eco.calls.filter(x=>x==='snapshot').length>count);
 console.log('Live traffic delta, idle, reset, invalid response, session and adaptive checks passed');
 
 let fast=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
-fast.step(500);let fastCount=fast.calls.filter(x=>x==='traffic').length;fast.setTraffic('TRAFFIC|12500000|1125000');fast.step(500);assert.equal(fast.calls.filter(x=>x==='traffic').length,fastCount+1);assert.equal(fast.elements.liveDown.textContent,'8.0');assert.equal(fast.elements.liveUp.textContent,'2.0');fast.setTraffic('TRAFFIC|13500000|1250000');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'13.2');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'0');
-fast.elements.tools.onclick();let stoppedCount=fast.calls.filter(x=>x==='traffic').length;fast.step(500);fast.step(2000);assert.equal(fast.calls.filter(x=>x==='traffic').length,stoppedCount);assert.equal(fast.elements.state.textContent,'Подключено');
-fast.elements.closeTools.onclick();fast.elements.openStats.onclick();fast.step(500);assert.ok(fast.calls.filter(x=>x==='traffic').length>stoppedCount);
+fast.step(500);let fastCount=fast.calls.filter(x=>x==='snapshot').length;fast.setTraffic('TRAFFIC|12500000|1125000');fast.step(500);assert.equal(fast.calls.filter(x=>x==='snapshot').length,fastCount+1);assert.equal(fast.elements.liveDown.textContent,'8.0');assert.equal(fast.elements.liveUp.textContent,'2.0');fast.setTraffic('TRAFFIC|13500000|1250000');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'13.2');fast.step(500);assert.equal(fast.elements.liveDown.textContent,'0');
+fast.elements.tools.onclick();let stoppedCount=fast.calls.filter(x=>x==='snapshot').length;fast.step(500);fast.step(2000);assert.equal(fast.calls.filter(x=>x==='snapshot').length,stoppedCount);assert.equal(fast.elements.state.textContent,'Подключено');
+fast.elements.closeTools.onclick();fast.elements.openStats.onclick();fast.step(500);assert.ok(fast.calls.filter(x=>x==='snapshot').length>stoppedCount);
 let migrated=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789','OFF',false,false,{'nova-automation':'{"liveTraffic":false}'});
-migrated.step(2000);assert.ok(migrated.calls.includes('traffic'));migrated.elements.measureQuick.onclick();migrated.step();assert.ok(migrated.calls.includes('speed quick'));assert.equal(migrated.elements.speedMetric.textContent,'10.0 Мбит/с');
+migrated.step(2000);assert.ok(migrated.calls.includes('snapshot'));migrated.elements.measureQuick.onclick();migrated.step();assert.ok(migrated.calls.includes('speed quick'));assert.equal(migrated.elements.speedMetric.textContent,'10.0 Мбит/с');
 console.log('Automatic traffic visibility, cadence, migration and manual test checks passed');
 
 let hidden=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
-hidden.step(500);hidden.visibility(true);let trafficBefore=hidden.calls.filter(x=>x==='traffic').length,statusBefore=hidden.calls.filter(x=>x==='status').length;
-hidden.step(2000);hidden.step(2000);assert.equal(hidden.calls.filter(x=>x==='traffic').length,trafficBefore);assert.equal(hidden.calls.filter(x=>x==='status').length,statusBefore);
-hidden.visibility(false);hidden.step(500);assert.ok(hidden.calls.filter(x=>x==='traffic').length>trafficBefore);assert.ok(hidden.calls.filter(x=>x==='status').length>statusBefore);
+hidden.step(500);hidden.visibility(true);let trafficBefore=hidden.calls.filter(x=>x==='snapshot').length,statusBefore=hidden.calls.filter(x=>x==='status').length;
+hidden.step(2000);hidden.step(2000);assert.equal(hidden.calls.filter(x=>x==='snapshot').length,trafficBefore);assert.equal(hidden.calls.filter(x=>x==='status').length,statusBefore);
+hidden.visibility(false);hidden.step(500);assert.ok(hidden.calls.filter(x=>x==='snapshot').length>trafficBefore);assert.ok(hidden.calls.filter(x=>x==='status').length>statusBefore);
 console.log('Background UI polling throttles, resumes without VPN restart');
 
 let units=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
@@ -162,7 +163,7 @@ connectedCheck.step(2000);assert.ok(!connectedCheck.calls.includes('scan ZZ pers
 console.log('Discovery and personal startup check tests passed');
 
 let recover=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789','OFF',false,false,{'nova-automation':'{"liveTraffic":false}'});
-recover.failNextStatus();recover.step(2000);assert.match(recover.elements.state.textContent,/Восстанавливаем связь/);assert.equal(recover.elements.retryService.hidden,false);recover.step(1000);assert.equal(recover.elements.state.textContent,'Подключено');assert.equal(recover.elements.retryService.hidden,true);assert.equal(recover.elements.stop.disabled,false);assert.ok(!recover.calls.some(x=>x==='stop'||x.startsWith('start-long')));
+recover.elements.tools.onclick();recover.failNextStatus();recover.step(2000);assert.match(recover.elements.state.textContent,/Восстанавливаем связь/);assert.equal(recover.elements.retryService.hidden,false);recover.step(1000);assert.equal(recover.elements.state.textContent,'Подключено');assert.equal(recover.elements.retryService.hidden,true);assert.equal(recover.elements.stop.disabled,false);assert.ok(!recover.calls.some(x=>x==='stop'||x.startsWith('start-long')));
 let countriesTest=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');countriesTest.elements.server.onclick();countriesTest.elements.tabDiscovery.onclick();countriesTest.step(500);countriesTest.elements.discoverSearch.onclick();countriesTest.step(500);countriesTest.elements.discoverCountry.onclick();countriesTest.elements.discoverCountryRows.children[1].onclick();countriesTest.step(500);assert.ok(countriesTest.calls.includes('discover-list 0 DE ALL COUNTRY'));
 console.log('Service retry without VPN restart and discovery country filter passed');
 
@@ -183,7 +184,7 @@ assert.equal(dashboard.elements.long.hidden,false);assert.equal(dashboard.elemen
 assert.equal(dashboard.elements.browseHealth.disabled,false);dashboard.elements.browseHealth.onclick();dashboard.step();
 assert.equal(dashboard.elements.healthPanel.hidden,false);dashboard.elements.closeHealth.onclick();
 dashboard.elements.long.focus();dashboard.connect();dashboard.step();assert.equal(dashboard.elements.long.hidden,true);assert.equal(dashboard.elements.stop.hidden,false);assert.equal(dashboard.doc.activeElement,dashboard.elements.stop);
-dashboard.elements.openStats.onclick();assert.equal(dashboard.elements.statsPanel.hidden,false);assert.equal(dashboard.elements.toolsPanel.hidden,true);dashboard.elements.closeStats.onclick();
+dashboard.elements.openStats.onclick();assert.equal(dashboard.elements.statsPanel.hidden,false);assert.equal(dashboard.elements.toolsPanel.hidden,true);dashboard.elements.closeStats.onclick();dashboard.step(0);
 dashboard.setPhase('ENTRY_CHECK 2 6');dashboard.step();assert.equal(dashboard.elements.connectProgress.hidden,false);assert.equal(dashboard.elements.connectProgressFill.style.width,'33%');assert.equal(dashboard.elements.connectProgress.attrs['aria-valuenow'],'2');
 dashboard.setPhase('ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');dashboard.step();assert.equal(dashboard.elements.connectProgress.hidden,true);
 dashboard.disconnect();dashboard.step();assert.equal(dashboard.elements.stop.hidden,true);assert.equal(dashboard.elements.long.hidden,false);
@@ -274,3 +275,9 @@ backUi.elements.routeToggle.onclick();backUi.key(461);assert.equal(backUi.elemen
 backUi.key(461);assert.equal(backUi.elements.exitPanel.hidden,false);assert.equal(backUi.doc.activeElement,backUi.elements.cancelExit);backUi.key(461);assert.equal(backUi.elements.exitPanel.hidden,true);assert.equal(backUi.closed(),0);
 backUi.connect();backUi.step();backUi.key(461);backUi.elements.confirmExit.onclick();assert.equal(backUi.closed(),1);assert.ok(!backUi.calls.includes('stop'));
 console.log('Physical Back navigates nested views, prompts only at home and close never stops VPN');
+
+let snap=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');let initialStatus=snap.calls.filter(x=>x==='status').length;
+for(let i=0;i<10;i++)snap.step(500);assert.ok(snap.calls.filter(x=>x==='snapshot').length>=8);assert.equal(snap.calls.filter(x=>x==='status').length,initialStatus);assert.ok(!snap.calls.includes('traffic'));
+snap.setPhase('OFF');snap.step(500);assert.equal(snap.elements.state.textContent,'Отключено');
+let repair=scenario('00|0\nUA|5','UPGRADE_RECOVERY_REQUIRED');assert.equal(repair.elements.upgrade.disabled,false);assert.equal(repair.elements.upgrade.hidden,false);assert.equal(repair.elements.long.disabled,true);assert.match(repair.elements.upgrade.textContent,/Восстановить/);repair.elements.upgrade.onclick();repair.step();assert.ok(repair.calls.includes('upgrade-bundled'));
+console.log('Single combined active snapshot, immediate status transition and repair button verified');
