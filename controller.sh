@@ -185,9 +185,9 @@ health)
 scan)
   SLOT="${2:-}"
   SCAN_MODE="${3:-mixed}"
-  case "$SCAN_MODE" in mixed|quick|speed|full|personal) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
+  case "$SCAN_MODE" in mixed|quick|speed|full|personal|discovery) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || { echo "ERROR: choose country"; exit 0; }
-  if [ "$SLOT" = ZZ ]; then [ "$SCAN_MODE" = personal ] && [ -s "$BASE/personal.json" ] || { echo "ERROR: personal catalog missing"; exit 0; }; else [ "$SCAN_MODE" != personal ] && [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }; fi
+  if [ "$SLOT" = ZZ ]; then [ "$SCAN_MODE" = personal ] && [ -s "$BASE/personal.json" ] || { echo "ERROR: personal catalog missing"; exit 0; }; elif [ "$SCAN_MODE" = discovery ]; then [ -s "$BASE/discovery.json" ] || { echo "ERROR: discovery catalog missing"; exit 0; }; else [ "$SCAN_MODE" != personal ] && [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }; fi
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
   say "SCANNING $SLOT 0 0"
   nohup /bin/sh "$SELF" scan-worker "$SLOT" "$SCAN_MODE" </dev/null > "$RUN/worker.log" 2>&1 &
@@ -200,7 +200,7 @@ scan-worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${2:-}"
   SCAN_MODE="${3:-mixed}"
-  case "$SCAN_MODE" in mixed|quick|speed|full|personal) ;; *) exit 1;; esac
+  case "$SCAN_MODE" in mixed|quick|speed|full|personal|discovery) ;; *) exit 1;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] || exit 1
   if [ "$SLOT" = ZZ ]; then [ "$SCAN_MODE" = personal ] || exit 1; else [ "$SCAN_MODE" != personal ] || exit 1; fi
   printf '%s\n' "$$" > "$RUN/pid" ;;
@@ -674,7 +674,12 @@ if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit
 if [ "$1" = scan-worker ]; then
   [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
   SCAN_LIST="$PUBLIC"; [ "$SLOT" != ZZ ] || SCAN_LIST="$BASE/personal.json"
-  TOTAL=$("$BASE/catalog-tool" scan-plan "$SCAN_LIST" "$SLOT" "$BASE/health-v2.tsv" "$RUN/scan-plan") || die "no servers to scan"
+  if [ "$SCAN_MODE" = discovery ]; then
+    SCAN_LIST="$BASE/discovery.json"
+    TOTAL=$("$BASE/catalog-tool" scan-plan "$SCAN_LIST" "$SLOT" "$BASE/health-v2.tsv" "$RUN/scan-plan" 12) || die "no discovery servers to scan"
+  else
+    TOTAL=$("$BASE/catalog-tool" scan-plan "$SCAN_LIST" "$SLOT" "$BASE/health-v2.tsv" "$RUN/scan-plan") || die "no servers to scan"
+  fi
   case "$TOTAL" in ''|*[!0-9]*) die "invalid scan count";; esac
   [ "$TOTAL" -ge 1 ] && [ "$TOTAL" -le 20000 ] || die "invalid scan count"
   DONE=0
@@ -799,7 +804,7 @@ if [ "$1" = scan-worker ]; then
       check_stop
       TRIES=$((TRIES+1))
       if mozilla_probe 18792; then add_hit; ROUND_WEB=1; fi
-      if [ "$SCAN_MODE" != personal ] && [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
+      if [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != discovery ] && [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
         check_stop
         SPEED_TRIED=1
         RATE=0
@@ -875,7 +880,7 @@ if [ "$1" = scan-worker ]; then
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
     cap_logs
     printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
-    if [ "$SCAN_MODE" != personal ]; then printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"; fi
+    if [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != discovery ]; then printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"; fi
     cap_scan_logs
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"
