@@ -38,5 +38,18 @@ func TestDiscoveryFilters(t *testing.T){
 }
 
 func TestHealthReasonsAndFeedback(t *testing.T){
- path:=filepath.Join(t.TempDir(),"health");id:=strings.Repeat("a",64);now:=int64(1700000000);data:=id+" OK 150 1699999900 3 3 OK\n"+id+" PARTIAL 0 1699999950 0 0 CONNECT\n"+id+" PARTIAL 120 1699999960 2 3 LOCAL\n";if e:=os.WriteFile(path,[]byte(data),0600);e!=nil{t.Fatal(e)};h,r:=readHealthWithReasons(path);if h[id].State!="PARTIAL"||r[id]!="LOCAL"{t.Fatal("reason",h,r)};hist:=healthHistory(path,now)[id];if hist.Good!=1||hist.Total!=2{t.Fatal("history",hist)};if e:=os.WriteFile(path,[]byte(id+" PARTIAL 0 1699999950 0 0 CONNECT\n"),0600);e!=nil{t.Fatal(e)};h,r=readHealthWithReasons(path);if h[id].Tries!=0||r[id]!="CONNECT"||healthRank(h[id],now)!=1{t.Fatal("connection feedback",h,r)}
+ path:=filepath.Join(t.TempDir(),"health");id:=strings.Repeat("a",64);now:=int64(1700000000);data:=id+" OK 150 1699999900 3 3 OK\n"+id+" PARTIAL 0 1699999950 0 0 CONNECT\n"+id+" PARTIAL 120 1699999960 2 3 LOCAL\n";if e:=os.WriteFile(path,[]byte(data),0600);e!=nil{t.Fatal(e)};h,r:=readHealthWithReasons(path);if h[id].State!="NEW"||r[id]!="LOCAL"{t.Fatal("reason",h,r)};hist:=healthHistory(path,now)[id];if hist.Good!=1||hist.Total!=2{t.Fatal("history",hist)};if e:=os.WriteFile(path,[]byte(id+" PARTIAL 0 1699999950 0 0 CONNECT\n"),0600);e!=nil{t.Fatal(e)};h,r=readHealthWithReasons(path);if h[id].Tries!=0||r[id]!="CONNECT"||healthRank(h[id],now)!=1{t.Fatal("connection feedback",h,r)}
+}
+
+func TestRealTUNAndQuality(t *testing.T){
+ dir:=t.TempDir();path:=filepath.Join(dir,"health-v2.tsv");now:=int64(1700000000);a,b:=strings.Repeat("a",64),strings.Repeat("b",64)
+ rows:=a+" PARTIAL 0 1699999900 0 6 REFERENCE\n"+a+" OK 0 1699999950 0 0 TUN_OK\n"+b+" OK 100 1699999950 3 3 OK\n"
+ if e:=os.WriteFile(path,[]byte(rows),0600);e!=nil{t.Fatal(e)}
+ h,r:=readHealthWithReasons(path);if h[a].State!="OK"||h[a].MS!=0||r[a]!="TUN_OK"{t.Fatal("actual TUN proof",h,r)}
+ hist:=healthHistory(path,now);if hist[a].Good!=1||hist[a].Total!=1{t.Fatal("proof history",hist)}
+ metrics:=a+" 1699999950 UA UA REGIONAL 500 200\n"+b+" 1699999950 UA UA REGIONAL 100 100\n"
+ if e:=os.WriteFile(filepath.Join(dir,"quality-v1.tsv"),[]byte(metrics),0600);e!=nil{t.Fatal(e)}
+ q:=readQuality(path,now);if q[a].Rate!=500||q[a].MS!=200{t.Fatal(q)}
+ p:=[]Profile{{Country:"UA",ID:b},{Country:"UA",ID:a}}
+ rankHistory(p,h,hist,"",now,q);if p[0].ID!=a{t.Fatal("regional quality not used")}
 }
