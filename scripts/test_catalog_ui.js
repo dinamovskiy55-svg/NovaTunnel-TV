@@ -14,7 +14,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);if(!isOwn)hbCalls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus--;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.24');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.25');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -22,13 +22,13 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.24\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.25\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
  else if(action==='refresh-live-status'){out=result==='OFF'?'LIVE|OK':'LIVE|FAILED';if(result==='OFF')listing='00|0\nLIVE_REFRESH|1\nUA|5\nRU|4';}
  else if(action==='refresh-list'){out='REFRESHING';phase=result;if(result==='OFF')listing='00|0\nUA|5\nRU|4';}
- else if(action==='start-long 00'){out='STARTING';phase='ON_IPV4 U32 DE FRA 104.28.1.1 00';}
+ else if(action==='start-long 00'||action==='start-protected 00'){out='STARTING';phase='ON_IPV4 U32 DE FRA 104.28.1.1 00';}
  else if(action==='start-long UA 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789';}
  else if(action==='start-long UA'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.2 UA 012345678c';}
  else if(action==='speed full')out='SPEED|0123456789|123|4|20';
@@ -221,3 +221,5 @@ let denied=scenario('00|0\nUA|5','OFF','OFF',false,false,{'test-own-fail':'yes',
 let unapproved=scenario('00|0\nUA|5','OFF','OFF',false,false,{'test-own-fail':'yes'});unapproved.step(60000);assert.ok(!unapproved.calls.includes('elevate own'));
 let activeRoot=scenario('00|0\nUA|5','ON_IPV4 U32 DE FRA 104.28.1.1 00','OFF',false,false,{'test-own-fail':'yes','nova-root-auto-restore':'true'});activeRoot.step();assert.ok(!activeRoot.calls.includes('elevate own'));activeRoot.disconnect();activeRoot.step();activeRoot.step();assert.equal(activeRoot.calls.filter(x=>x==='elevate own').length,1);
 console.log('Primary service, own installation and upgrade, bounded cold recovery and explicit root consent passed');
+
+let protectedUi=scenario('00|0\nUA|5');protectedUi.elements.tools.onclick();protectedUi.elements.tabAdvanced.onclick();protectedUi.elements.guardPref.onclick();protectedUi.elements.closeTools.onclick();protectedUi.connect();assert.ok(protectedUi.calls.includes('start-protected 00'));console.log('Opt-in protection selection tested');

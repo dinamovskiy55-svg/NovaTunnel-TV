@@ -28,6 +28,7 @@ curl(){
   case "$*" in *'--proto =https'*) ;; *) return 99;; esac
   if [ "$TEST_MODE" = changed ]; then touch "$RUN/changed"; fi
   if [ "$TEST_MODE" = stop ]; then touch "$RUN/stop"; fi
+  if [ "$TEST_MODE" = cancel ]; then touch "$BASE/.speed-lock/cancel"; fi
   case "$*" in
    *'__down?bytes=1')
      n=0; if [ -f "$RUN/attempt" ]; then read -r n < "$RUN/attempt"; fi
@@ -61,6 +62,7 @@ net-test)
     def test_upload_short(self): self.check("short","upload","NET_TEST_ERROR: upload incomplete or timed out")
     def test_upload_timeout(self): self.check("timeout","upload","NET_TEST_ERROR: upload incomplete or timed out")
     def test_changed(self): self.check("changed","latency","NET_TEST_ERROR: connection changed")
+    def test_cancel(self): self.check("cancel","upload","NET_TEST_ERROR: cancelled")
     def test_stop(self): self.check("stop","upload","NET_TEST_ERROR: connection changed")
     def test_offline(self): self.check("offline","latency","NET_TEST_ERROR: VPN is not verified")
     def test_busy(self): self.check("busy","upload","NET_TEST_ERROR: measurement already active")

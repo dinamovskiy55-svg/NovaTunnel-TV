@@ -1,7 +1,7 @@
 name: Build NovaTunnel TV
 on:
   push:
-    branches: [main, v0.9.24-service]
+    branches: [main, "preview/**"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,6 +30,8 @@ jobs:
           node scripts/test_own_service.js
           python3 scripts/test_recovery.py
           python3 scripts/test_network.py
+          python3 scripts/test_guard.py
+          python3 scripts/test_release_consistency.py
           python3 scripts/test_stale.py
           python3 scripts/test_upgrade.py
           python3 scripts/test_scan.py
@@ -40,6 +42,11 @@ jobs:
           python3 scripts/test_net_measure.py
           python3 scripts/test_monitor.py
           python3 -m json.tool app/appinfo.json >/dev/null
+      - name: Check responsive TV layout in Chromium
+        run: |
+          python3 -m venv /tmp/nova-layout
+          /tmp/nova-layout/bin/pip install playwright==1.51.0
+          CHROMIUM="$(command -v google-chrome || command -v chromium)" /tmp/nova-layout/bin/python scripts/test_tv_layout.py
       - name: Test and build country catalog helper
         run: |
           go version
@@ -67,20 +74,20 @@ jobs:
           sh -n service/com.novatunnel.tv.service/upgrade_fixed.sh
           sh -n service/com.novatunnel.tv.service/setup_probe.sh
           ares-package --no-minify -o dist app service/com.novatunnel.tv.service
-          test -s dist/com.novatunnel.tv_0.9.24_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.9.24_all.ipk
+          test -s dist/com.novatunnel.tv_0.9.25_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.9.25_all.ipk
           cp INSTALL-RU.md INSTALL-EN.md dist/
-          (cd dist && sha256sum com.novatunnel.tv_0.9.24_all.ipk > SHA256SUMS)
-          (cd dist && zip ../NovaTunnel-TV-0.9.24-install.zip com.novatunnel.tv_0.9.24_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
+          (cd dist && sha256sum com.novatunnel.tv_0.9.25_all.ipk > SHA256SUMS)
+          (cd dist && zip ../NovaTunnel-TV-0.9.25-install.zip com.novatunnel.tv_0.9.25_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.9.24-alpha
+          name: NovaTunnel-TV-0.9.25-alpha
           path: |
-            dist/com.novatunnel.tv_0.9.24_all.ipk
+            dist/com.novatunnel.tv_0.9.25_all.ipk
             dist/SHA256SUMS
             dist/discovery.txt
-            NovaTunnel-TV-0.9.24-install.zip
+            NovaTunnel-TV-0.9.25-install.zip
           if-no-files-found: error
   prepare-release:
     needs: package
@@ -96,12 +103,12 @@ jobs:
     steps:
       - name: Prepare draft for owner review
         run: |
-          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.9.24-alpha -D bundle
-          test -s bundle/NovaTunnel-TV-0.9.24-install.zip
+          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.9.25-alpha -D bundle
+          test -s bundle/NovaTunnel-TV-0.9.25-install.zip
           cd bundle
-          sha256sum NovaTunnel-TV-0.9.24-install.zip > NovaTunnel-TV-0.9.24-install.zip.sha256
-          if gh release view v0.9.24-alpha >/dev/null 2>&1; then
+          sha256sum NovaTunnel-TV-0.9.25-install.zip > NovaTunnel-TV-0.9.25-install.zip.sha256
+          if gh release view v0.9.25-alpha >/dev/null 2>&1; then
             echo "Release already exists; not replacing it."
           else
-            gh release create v0.9.24-alpha NovaTunnel-TV-0.9.24-install.zip NovaTunnel-TV-0.9.24-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.9.24 Alpha" --notes "Public alpha: primary NovaTunnel service with fixed component setup and upgrade commands, explicit opt-in root restoration and bounded retry; Homebrew remains an emergency fallback. ARMv7 and older webOS are not hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch."
+            gh release create v0.9.25-alpha NovaTunnel-TV-0.9.25-install.zip NovaTunnel-TV-0.9.25-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.9.25 Alpha" --notes "Public alpha: primary NovaTunnel service with fixed component setup and upgrade commands, explicit opt-in root restoration and bounded retry; Homebrew remains an emergency fallback. ARMv7 and older webOS are not hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch."
           fi

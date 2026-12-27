@@ -3,11 +3,11 @@ on:
   workflow_run:
     workflows: ["Build NovaTunnel TV"]
     types: [completed]
-    branches: [main]
+    branches: [main, "preview/**"]
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful 0.9.24 build run ID"
+        description: "Successful main or preview build run ID"
         required: true
         default: ""
 permissions:
@@ -26,7 +26,6 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
       APPROVED_SHA: ${{ github.sha }}
-      VERSION: '0.9.24'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -35,17 +34,26 @@ jobs:
         run: |
           set -eu
           gh run view "$SOURCE_RUN" --json conclusion,headSha,headBranch,workflowName > /tmp/nova-run.json
-          python3 -c 'import json; x=json.load(open("/tmp/nova-run.json")); assert x["conclusion"]=="success" and x["headBranch"]=="main" and x["workflowName"]=="Build NovaTunnel TV"'
+          python3 -c 'import json,re; x=json.load(open("/tmp/nova-run.json")); assert x["conclusion"]=="success" and x["workflowName"]=="Build NovaTunnel TV" and (x["headBranch"]=="main" or re.fullmatch(r"preview/[A-Za-z0-9._-]+",x["headBranch"]))'
+          SOURCE_BRANCH=$(python3 -c 'import json; print(json.load(open("/tmp/nova-run.json"))["headBranch"])')
+          CHANNEL=homebrew
+          if [ "$SOURCE_BRANCH" != main ]; then CHANNEL=homebrew-preview; fi
           SOURCE_SHA=$(python3 -c 'import json; print(json.load(open("/tmp/nova-run.json"))["headSha"])')
           CURRENT_SHA=$(git rev-parse HEAD)
-          if [ "$SOURCE_SHA" != "$CURRENT_SHA" ] || [ "$SOURCE_SHA" != "$APPROVED_SHA" ]; then
+          BRANCH_SHA=$(gh api "repos/$GH_REPO/git/ref/heads/$SOURCE_BRANCH" --jq .object.sha)
+          if [ "$BRANCH_SHA" != "$SOURCE_SHA" ] || { [ "$CHANNEL" = homebrew ] && { [ "$SOURCE_SHA" != "$CURRENT_SHA" ] || [ "$SOURCE_SHA" != "$APPROVED_SHA" ]; }; }; then
             echo 'Source is not the approved tested commit' >&2; exit 1
           fi
-          gh run download "$SOURCE_RUN" -n "NovaTunnel-TV-$VERSION-alpha" -D bundle
+          # Only read the built artifact; never execute preview-branch scripts with release permissions.
+          ARTIFACT=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" --jq '.artifacts[] | select(.expired==false) | .name' | grep -E '^NovaTunnel-TV-[0-9]+\.[0-9]+\.[0-9]+-alpha$')
+          test "$(printf '%s\n' "$ARTIFACT" | wc -l)" = 1
+          VERSION=${ARTIFACT#NovaTunnel-TV-}; VERSION=${VERSION%-alpha}
+          printf 'VERSION=%s\nCHANNEL=%s\n' "$VERSION" "$CHANNEL" >> "$GITHUB_ENV"
+          gh run download "$SOURCE_RUN" -n "$ARTIFACT" -D bundle
           mkdir -p publish
           python3 scripts/icons.py
-          python3 scripts/homebrew_feed.py bundle publish "$VERSION"
-          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TVs. Existing installations: stop VPN and press Update components. Includes safe recovery of abandoned sessions, automatic server selection within the selected country, one mixed server scan, personal profiles and bundled updates. The app downloads and verifies upstream cores and creates a local WARP identity. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
+          python3 scripts/homebrew_feed.py bundle publish "$VERSION" "$CHANNEL"
+          python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TVs. Existing installations: stop VPN and press Update components. Includes safe recovery of abandoned sessions, automatic server selection within the selected country, one mixed server scan, personal profiles and bundled updates. The app downloads and verifies upstream cores and creates a local WARP identity. Experimental opt-in reconnect guard; local DNS and other routes may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
           cp "bundle/NovaTunnel-TV-$VERSION-install.zip" publish/
           python3 -c 'from pathlib import Path; import shutil; matches=list(Path("bundle").rglob("discovery.txt")); assert len(matches)==1 and matches[0].is_file() and 0<matches[0].stat().st_size<=2097152, "Missing, ambiguous or oversized discovery artifact"; shutil.copyfile(matches[0],Path("publish/discovery.txt"))'
           test -s publish/discovery.txt
@@ -56,25 +64,25 @@ jobs:
           cd publish
           IPK="com.novatunnel.tv_${VERSION}_all.ipk"
           ZIP="NovaTunnel-TV-$VERSION-install.zip"
-          if gh release view homebrew >/dev/null 2>&1; then
-            gh release view homebrew --json isDraft --jq '.isDraft' | grep -qx false
+          if gh release view "$CHANNEL" >/dev/null 2>&1; then
+            gh release view "$CHANNEL" --json isDraft --jq '.isDraft' | grep -qx false
             mkdir -p previous
             for file in "$IPK" "$ZIP" "$ZIP.sha256"; do
-              if gh release download homebrew -p "$file" -D previous; then
+              if gh release download "$CHANNEL" -p "$file" -D previous; then
                 cmp "previous/$file" "$file"
               else
-                gh release upload homebrew "$file"
+                gh release upload "$CHANNEL" "$file"
               fi
             done
-            gh release upload homebrew discovery.txt icon.png apps.json --clobber
-            gh release edit homebrew --notes "NovaTunnel TV 0.9.24 Alpha. NovaTunnel is the primary service, including component installation and updates; optional root restoration and automatic retry. Homebrew remains available for emergency recovery."
+            gh release upload "$CHANNEL" discovery.txt icon.png apps.json --clobber
+            gh release edit "$CHANNEL" --notes "NovaTunnel TV $VERSION Alpha ($CHANNEL). Optional route guard and cancellable measurements. DNS and LAN exceptions may bypass; TV hardware validation required."
           else
-            gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" discovery.txt icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release create "$CHANNEL" "$IPK" "$ZIP" "$ZIP.sha256" discovery.txt icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — $CHANNEL" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/$CHANNEL/apps.json"
           fi
       - name: Verify published feed, IPK and installation archive
         run: |
           set -eu
           for file in apps.json discovery.txt "com.novatunnel.tv_${VERSION}_all.ipk" "NovaTunnel-TV-$VERSION-install.zip" "NovaTunnel-TV-$VERSION-install.zip.sha256"; do
-            curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/homebrew/$file" -o "/tmp/$file"
+            curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/$CHANNEL/$file" -o "/tmp/$file"
             cmp "publish/$file" "/tmp/$file"
           done

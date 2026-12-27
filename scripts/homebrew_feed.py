@@ -18,7 +18,9 @@ digest = hashlib.sha256(ipk.read_bytes()).hexdigest()
 sums = (ipk.parent / "SHA256SUMS").read_text().splitlines()
 assert any(line.split() == [digest, filename] for line in sums), "Checksum mismatch"
 source = "https://github.com/dinamovskiy55-svg/NovaTunnel-TV"
-base = source + "/releases/download/homebrew/"
+channel = sys.argv[4] if len(sys.argv)>4 else "homebrew"
+assert channel in ("homebrew", "homebrew-preview")
+base = source + "/releases/download/" + channel + "/"
 title = "NovaTunnel TV"
 description = "VPN interface for rooted LG webOS. Requires separately installed NovaTunnel network modules. IPv6 and DNS may bypass VPN."
 manifest = dict(id=app_id, version=version, type="web", title=title,

@@ -1,4 +1,12 @@
-# NovaTunnel TV 0.9.7 — public alpha
+# NovaTunnel TV 0.9.25 — public alpha
+
+## 0.9.25 update
+
+Update the app from normal Homebrew, disconnect VPN and update bundled components. Keep the 0.9.24 IPK and backup. Experimental reconnect guard is opt-in in Diagnostics: session-scoped IPv4/IPv6 fallback blackhole routes, not a full kill switch. LAN, local DNS and specific routes may bypass. An unsupported guard refuses the protected connection; explicit stop or final error removes its routes. If cleanup cannot be verified, power-cycle the TV. Local route diagnostics do not prove DNS leak freedom. Speed measurements are cancellable, Stop has priority. CI does not validate real TV hardware.
+
+Normal feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json
+Preview feed (once published): https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew-preview/apps.json
+Use only one feed for the same app ID; to roll back use the old IPK and matching components while disconnected.
 
 Experimental VPN client for already rooted LG webOS TVs with a working Homebrew root service and TUN. Based on 0.9.1 plus public LAN/Wi-Fi route fixes. No user WARP identity or personal subscription is included.
 
@@ -12,7 +20,7 @@ https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/ap
 - Four settings tabs, economy UI mode, traffic measurements, diagnostics, UI-only reset, and backups on bundled updates.
 - Single physical IPv4 default over ethN/wlanN, checked at startup and during connection. Bounded reconnect on network change and WARP gateway/port fallback including initial registration.
 
-Wi-Fi and ARMv7 are experimental; no guarantee of compatibility with all webOS firmware. Single unambiguous IPv4 gateway required. No kill switch, DNS/IPv6 enforcement, split tunneling or seamless roaming. Direct traffic may occur during reconnection. Public relays are untrusted. Stop can release an abandoned legacy session after confirming that no tunnel, routes or associated processes remain. This can unlock component upgrades without SSH after reboot. If routes or processes remain, recovery refuses to modify them. Real-TV validation remains necessary.
+Wi-Fi and ARMv7 are experimental; no guarantee of compatibility with all webOS firmware. Single unambiguous IPv4 gateway required. No full kill switch or general DNS/IPv6 enforcement, split tunneling or seamless roaming. Direct traffic may occur during reconnection. Public relays are untrusted. Stop can release an abandoned legacy session after confirming that no tunnel, routes or associated processes remain. This can unlock component upgrades without SSH after reboot. If routes or processes remain, recovery refuses to modify them. Real-TV validation remains necessary.
 
 Read INSTALL-RU.md or INSTALL-EN.md. Do not use the legacy SSH backend installer. Existing identities are preserved on normal upgrades. Third-party notices and corresponding source links are in licenses-tv and the IPK backend.
 

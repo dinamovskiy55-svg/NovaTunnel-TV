@@ -42,6 +42,7 @@ curl(){
   case "$TEST_MODE" in
     timeout) return 28;;
     changed) touch "$RUN/changed";;
+    cancel) touch "$BASE/.speed-lock/cancel";;
     short) printf '200 100 2.0\\n'; return 0;;
   esac
   printf '200 %s 2.0\\n' "$n"
@@ -57,6 +58,7 @@ speed)
     def test_two_parallel(self): self.check("ok","SPEED|0123456789|200|2|5","quick")
     def test_offline(self): self.check("offline","SPEED_ERROR: VPN is not verified")
     def test_changed(self): self.check("changed","SPEED_ERROR: connection changed")
+    def test_cancel(self): self.check("cancel","SPEED_ERROR: cancelled")
     def test_timeout(self): self.check("timeout","SPEED_ERROR: download incomplete or timed out")
     def test_short(self): self.check("short","SPEED_ERROR: invalid response")
     def test_busy(self): self.check("busy","SPEED_ERROR: another measurement is active")

@@ -1,6 +1,6 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.24: bundled upgrades and bounded recovery and route-verified health.
-# No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
+# NovaTunnel TV 0.9.25: bundled upgrades and bounded recovery and route-verified health.
+# No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -64,13 +64,79 @@ read_status() {
     STATUS=""; read -r STATUS < "$BASE/last-state" 2>/dev/null || true; [ -n "$STATUS" ] || STATUS="ERROR: unreadable worker state"
   fi
 }
+
+# Optional protection during connection/recovery. Only own exact fallback routes.
+# LAN, WARP endpoint exceptions and local DNS may still bypass; not a full kill switch.
+guard_add() {
+  FAM=$1; DEST=$2; KEY=$3
+  CURRENT=$(ip "$FAM" route show exact "$DEST" 2>/dev/null) || return 1
+  [ -z "$CURRENT" ] || return 1
+  ip "$FAM" route add blackhole "$DEST" proto 242 metric 32765 || return 1
+  if ! touch "$RUN/guard-$KEY"; then
+    ip "$FAM" route del blackhole "$DEST" proto 242 metric 32765 || true
+    return 1
+  fi
+}
+guard_del() {
+  FAM=$1; DEST=$2; KEY=$3
+  [ -f "$RUN/guard-$KEY" ] || return 0
+  CURRENT=$(ip "$FAM" route show exact "$DEST" 2>/dev/null) || return 1
+  # The exact protocol/metric identify our route; never delete someone else's route.
+  if printf '%s\n' "$CURRENT" | grep -Eq '^blackhole .* proto 242 metric 32765( |$)'; then
+    ip "$FAM" route del blackhole "$DEST" proto 242 metric 32765 || return 1
+  elif printf '%s\n' "$CURRENT" | grep -Eq '^blackhole .* metric 32765( |$)'; then
+    return 1
+  fi
+  rm -f "$RUN/guard-$KEY"
+}
+guard_install() {
+  guard_add -4 0.0.0.0/1 v4a && guard_add -4 128.0.0.0/1 v4b &&
+  guard_add -6 ::/1 v6a && guard_add -6 8000::/1 v6b
+}
+guard_cleanup() {
+  GUARD_FAIL=0
+  guard_del -6 8000::/1 v6b || GUARD_FAIL=1
+  guard_del -6 ::/1 v6a || GUARD_FAIL=1
+  guard_del -4 128.0.0.0/1 v4b || GUARD_FAIL=1
+  guard_del -4 0.0.0.0/1 v4a || GUARD_FAIL=1
+  [ "$GUARD_FAIL" = 0 ] && rm -f "$RUN/guard-request"
+}
+route_report() {
+  # Local routing evidence only. No DNS queries or external packets.
+  for pair in '-4 1.1.1.1' '-6 2606:4700:4700::1111'; do
+    set -- $pair
+    OUT=$(ip "$1" route get "$2" 2>/dev/null) || OUT=""
+    if printf '%s\n' "$OUT" | grep -Eq 'dev novatvtest( |$)'; then RESULT=TUN_ROUTE
+    elif [ -z "$OUT" ]; then RESULT=NO_ROUTE_OR_UNAVAILABLE
+    else RESULT=POSSIBLE_BYPASS; fi
+    printf 'Route %s: %s\n' "$1" "$RESULT"
+  done
+  DNS_TOTAL=0; DNS_OUTSIDE=0; DNS_UNKNOWN=0
+  for NS in $(awk '$1=="nameserver"{print $2}' /etc/resolv.conf 2>/dev/null | head -n 8); do
+    DNS_TOTAL=$((DNS_TOTAL+1))
+    case "$NS" in
+      127.*|::1) DNS_UNKNOWN=$((DNS_UNKNOWN+1)); continue;;
+      *[!0-9a-fA-F.:]*) DNS_UNKNOWN=$((DNS_UNKNOWN+1)); continue;;
+      *:*) DFAM=-6;; *) DFAM=-4;;
+    esac
+    DNS_ROUTE=$(ip "$DFAM" route get "$NS" 2>/dev/null) || DNS_ROUTE=""
+    case "$DNS_ROUTE" in
+      *"dev novatvtest"*) ;;
+      "") DNS_UNKNOWN=$((DNS_UNKNOWN+1));;
+      *) DNS_OUTSIDE=$((DNS_OUTSIDE+1));;
+    esac
+  done
+  printf 'DNS routes: %s configured, %s outside tunnel, %s unknown (not a leak test)\n' "$DNS_TOTAL" "$DNS_OUTSIDE" "$DNS_UNKNOWN"
+  if [ -f "$RUN/guard-request" ]; then echo 'Reconnect guard: requested; check route results'; else echo 'Reconnect guard: off'; fi
+}
+
 case "${1:-status}" in
 version)
-  echo 0.9.24
+  echo 0.9.25
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.24'
+  echo 'BACKEND|0.9.25'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -146,7 +212,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.24\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.25\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -177,7 +243,8 @@ diagnostics)
     esac
   done
   echo 'Bundled HEV: 2.21.0 (installed binary version not independently queried)'
-  echo 'IPv4 only; no kill switch or DNS/IPv6 enforcement.'
+  route_report
+  echo 'IPv4 tunnel; optional route guard. LAN/DNS/peer bypass may remain.'
   exit 0 ;;
 history)
   if [ -f "$BASE/events.log" ]; then tail -n 20 "$BASE/events.log"; else echo 'No connection events yet'; fi
@@ -289,6 +356,10 @@ refresh-worker)
   mv "$RUN/countries.new" "$BASE/countries.json" || exit 1
   RESULT=OFF
   exit 0 ;;
+cancel-measure)
+  if [ -d "$BASE/.speed-lock" ]; then touch "$BASE/.speed-lock/cancel" || true; fi
+  echo MEASURE_CANCELLED
+  exit 0 ;;
 net-test)
   # Explicit user-triggered measurements through the verified SOCKS path.
   # No automatic downloads/uploads and no direct-network fallback.
@@ -307,19 +378,36 @@ net-test)
   }
   LOCK="$BASE/.speed-lock"
   mkdir "$LOCK" 2>/dev/null || { echo 'NET_TEST_ERROR: measurement already active'; exit 0; }
-  TMP=""
+  TMP=""; TEST_PID=""
   finish_net_test(){
     trap - EXIT INT TERM HUP
+    if [ -n "$TEST_PID" ]; then kill "$TEST_PID" 2>/dev/null || true; wait "$TEST_PID" 2>/dev/null || true; fi
     if [ -n "$TMP" ]; then rm -f "$TMP/payload"; rmdir "$TMP" 2>/dev/null || true; fi
+    rm -f "$LOCK/cancel" "$LOCK/response"
     rmdir "$LOCK" 2>/dev/null || true
   }
   trap finish_net_test EXIT
   trap 'exit 1' INT TERM HUP
+  measure_curl(){
+    curl "$@" > "$LOCK/response" 2>/dev/null &
+    TEST_PID=$!
+    while kill -0 "$TEST_PID" 2>/dev/null; do
+      if [ -f "$LOCK/cancel" ]; then
+        kill "$TEST_PID" 2>/dev/null || true; wait "$TEST_PID" 2>/dev/null || true
+        TEST_PID=""; return 1
+      fi
+      sleep 0.2
+    done
+    if wait "$TEST_PID"; then RC=0; else RC=1; fi
+    TEST_PID=""
+    return "$RC"
+  }
   if [ "$MODE" = latency ]; then
     N=0; VALUES=""
     while [ "$N" -lt 3 ]; do
       test_same_session || { echo 'NET_TEST_ERROR: connection changed'; exit 0; }
-      V=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 3 --max-time 4 --max-filesize 1 -o /dev/null -w '%{http_code} %{size_download} %{time_starttransfer}\n' 'https://speed.cloudflare.com/__down?bytes=1' 2>/dev/null) || V=""
+      V=""; if measure_curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 3 --max-time 4 --max-filesize 1 -o /dev/null -w '%{http_code} %{size_download} %{time_starttransfer}\n' 'https://speed.cloudflare.com/__down?bytes=1'; then V=$(cat "$LOCK/response"); fi
+    [ ! -f "$LOCK/cancel" ] || { echo "NET_TEST_ERROR: cancelled"; exit 0; }
       MS=$(printf '%s\n' "$V" | awk 'NF==3 && $1==200 && $2==1 && $3~/^[0-9]+[.][0-9]+$/ && $3>0 && $3<=4 {printf "%.0f",$3*1000}')
       case "$MS" in ''|*[!0-9]*) ;; *) VALUES="$VALUES $MS";; esac
       N=$((N+1))
@@ -331,7 +419,8 @@ net-test)
     # Synthetic payload only; no user's files or application traffic.
     dd if=/dev/zero of="$TMP/payload" bs=1000000 count=5 2>/dev/null || { echo 'NET_TEST_ERROR: payload unavailable'; exit 0; }
     test_same_session || { echo 'NET_TEST_ERROR: connection changed'; exit 0; }
-    V=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 4 --max-time 15 --max-filesize 65536 -H 'Content-Type: application/octet-stream' -H 'Expect:' --data-binary "@$TMP/payload" -o /dev/null -w '%{http_code} %{size_upload} %{time_total}\n' 'https://speed.cloudflare.com/__up?bytes=5000000' 2>/dev/null) || V=""
+    V=""; if measure_curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --connect-timeout 4 --max-time 15 --max-filesize 65536 -H 'Content-Type: application/octet-stream' -H 'Expect:' --data-binary "@$TMP/payload" -o /dev/null -w '%{http_code} %{size_upload} %{time_total}\n' 'https://speed.cloudflare.com/__up?bytes=5000000'; then V=$(cat "$LOCK/response"); fi
+    [ ! -f "$LOCK/cancel" ] || { echo "NET_TEST_ERROR: cancelled"; exit 0; }
     test_same_session || { echo 'NET_TEST_ERROR: connection changed'; exit 0; }
     RATE=$(printf '%s\n' "$V" | awk 'NF==3 && $1>=200 && $1<300 && $2==5000000 && $3~/^[0-9]+[.][0-9]+$/ && $3>0 {n=int($2*8/$3/100000+0.5);if(n>0&&n<=100000)print n}')
     [ -n "$RATE" ] || { echo 'NET_TEST_ERROR: upload incomplete or timed out'; exit 0; }
@@ -355,6 +444,7 @@ speed)
     trap - EXIT INT TERM HUP
     for p in $PIDS; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
     if [ -n "$TMP" ]; then rm -f "$TMP"/result-*; rmdir "$TMP" 2>/dev/null || true; fi
+    rm -f "$LOCK/cancel"
     rmdir "$LOCK" 2>/dev/null || true
   }
   trap finish_speed EXIT
@@ -370,7 +460,14 @@ speed)
     I=$((I+1))
   done
   FAILED=0
-  for p in $PIDS; do wait "$p" || FAILED=1; done
+  for p in $PIDS; do
+    while kill -0 "$p" 2>/dev/null; do
+      [ ! -f "$LOCK/cancel" ] || { echo "SPEED_ERROR: cancelled"; exit 0; }
+      sleep 0.2
+    done
+    wait "$p" || FAILED=1
+  done
+  [ ! -f "$LOCK/cancel" ] || { echo "SPEED_ERROR: cancelled"; exit 0; }
   PIDS=""
   END=$(clock_cs)
   case "$END" in ''|*[!0-9]*) echo "SPEED_ERROR: timer unavailable"; exit 0;; esac
@@ -398,7 +495,9 @@ status)
   printf '%s\n' "$STATUS"
   exit 0 ;;
 stop)
-  if [ -d "$RUN" ]; then touch "$RUN/stop"; echo "STOP_REQUESTED"
+  if [ -d "$RUN" ]; then
+    [ ! -d "$BASE/.speed-lock" ] || touch "$BASE/.speed-lock/cancel" 2>/dev/null || true
+    touch "$RUN/stop"; echo "STOP_REQUESTED"
   else
     if ip link show "$TUN" >/dev/null 2>&1 || [ -n "$(ip -4 route show exact 0.0.0.0/1)" ] || [ -n "$(ip -4 route show exact 128.0.0.0/1)" ] || [ -n "$(ip -4 route show exact "$PEER/32")" ] || [ -n "$(ip -4 route show exact "$ALT_PEER/32")" ]; then
       echo "ERROR: inspect remaining routes through SSH"
@@ -408,16 +507,16 @@ stop)
     fi
   fi
   exit 0 ;;
-start|start-long)
+start|start-long|start-protected)
   LEASE=120
-  [ "$1" != start-long ] || LEASE=0
+  [ "$1" = start ] || LEASE=0
   SLOT="${2:-00}"
   PIN="${3:-}"
   valid_slot "$SLOT" || { echo "ERROR: invalid server slot"; exit 0; }
   if [ "$SLOT" = 00 ]; then
     [ -z "$PIN" ] || { echo "ERROR: invalid manual selection"; exit 0; }
   else
-    [ "$SLOT" != AA ] && [ "$1" = start-long ] || { echo "ERROR: choose a country"; exit 0; }
+    [ "$SLOT" != AA ] && [ "$LEASE" = 0 ] || { echo "ERROR: choose a country"; exit 0; }
     if [ -n "$PIN" ]; then printf '%s\n' "$PIN" | grep -Eq '^[0-9a-f]{10}$' || { echo "ERROR: invalid manual selection"; exit 0; }; fi
   fi
   if [ "$SLOT" = ZZ ]; then
@@ -426,6 +525,9 @@ start|start-long)
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop or inspect current session"; exit 0; fi
   if [ -n "$PIN" ]; then
     printf '%s\n' "$PIN" > "$RUN/pin" || { rm -f "$RUN/pin"; rmdir "$RUN"; echo "ERROR: cannot save selection"; exit 0; }
+  fi
+  if [ "$1" = start-protected ]; then
+    touch "$RUN/guard-request" || { rm -f "$RUN/pin"; rmdir "$RUN"; echo "ERROR: cannot save guard request"; exit 0; }
   fi
   say STARTING
   if [ "$LEASE" = 0 ]; then
@@ -444,6 +546,7 @@ supervisor)
   POWER_WATCH=""
   finish_supervisor() {
     if [ -n "$POWER_WATCH" ]; then kill "$POWER_WATCH" 2>/dev/null || true; wait "$POWER_WATCH" 2>/dev/null || true; POWER_WATCH=""; fi
+    if [ -f "$RUN/guard-request" ]; then guard_cleanup || RESULT="ERROR: guard cleanup failed; power-cycle TV"; fi
     # Only close our own UI after a power-triggered, successful network cleanup.
     if [ -f "$RUN/power-off" ] && [ "$RESULT" = OFF ]; then
       journal "TV_POWER_OFF"
@@ -459,6 +562,10 @@ supervisor)
   }
   trap finish_supervisor EXIT
   trap 'touch "$RUN/stop"' INT TERM HUP
+  if [ -f "$RUN/guard-request" ]; then
+    guard_install || { RESULT="ERROR: route guard unavailable; disable it or power-cycle TV"; exit 0; }
+    journal "ROUTE_GUARD_ENABLED"
+  fi
   # One read-only event subscription for the lifetime of the VPN supervisor.
   # The worker and its route cleanup remain independent of the GUI.
   if [ -x "$BASE/catalog-tool" ]; then
