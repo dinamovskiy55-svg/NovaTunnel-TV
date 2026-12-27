@@ -29,3 +29,5 @@ Read INSTALL-RU.md or INSTALL-EN.md. Do not use the legacy SSH backend installer
 0.9.10: automatic independent bit/s, kbit/s and Mbit/s display for live traffic, including small nonzero values; zero is distinct from missing data. No synthetic traffic. Backend 0.9.9 retained.
 
 0.9.11: automatic, session-scoped TV power-event subscription; explicit shutdown/standby requests invoke the existing stop path, no change to ordinary background playback or screen-only blanking. Close NovaTunnel only after successful cleanup. No new boot hooks or power-state changes. Unsupported or denied Luna events do not stop the VPN. Physical TV and Quick Start+ testing still required. Backend 0.9.11 required.
+
+0.9.12: select a country and connect without opening the server list. Ranked batches of up to six candidates per connection attempt, up to four attempts; same-country recovery, no automatic fallback to another country or WARP-only. Personal pool remains explicit. Optional manual server list in diagnostics; selecting a country clears any old pin. No standby Xray probes during healthy playback. Backend 0.9.12 required.

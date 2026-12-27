@@ -166,3 +166,40 @@ func healthCommand(a []string){
   out:=make([]Profile,0,len(p)); for _,x:=range p {if !seen[x.ID]{out=append(out,x)}}
   for _,x:=range p {if seen[x.ID]{out=append(out,x)}}; return out
  }
+
+
+// Country-only selection. Public candidates never come from another country;
+// ZZ is an explicitly selected personal pool. Only one Xray is started by the
+// controller, and at most six configurations are materialized per attempt.
+const autoBatch = 6
+func autoBatchProfiles(p []Profile,country,prev string,h map[string]Health,history map[string]History,avoid map[string]bool,now int64,offset int)([]Profile,int){
+ seen:=map[string]bool{};out:=[]Profile{}
+ if !cc.MatchString(country)||allowed(country,"00","AA"){return out,0}
+ for _,x:=range p{if !cc.MatchString(x.Country)||allowed(x.Country,"00","AA","ZZ")||!hexID.MatchString(x.ID)||seen[x.ID]||(country!="ZZ"&&x.Country!=country){continue};seen[x.ID]=true;out=append(out,x)}
+ rankHistory(out,h,history,prev,now)
+ sort.SliceStable(out,func(i,j int)bool{
+  a,b:=out[i].ID,out[j].ID
+  if avoid[a]!=avoid[b]{return !avoid[a]}
+  ap,bp:=a==prev&&healthRank(h[a],now)!=3,b==prev&&healthRank(h[b],now)!=3
+  return ap&&!bp
+ })
+ if len(out)==0{return out,0}
+ if offset<0||offset>=len(out){offset=0}
+ end:=offset+autoBatch
+ if end>len(out){end=len(out)}
+ next:=end;if next==len(out){next=0}
+ return out[offset:end],next
+}
+func prepareAuto(path,country,dir,preferred,health string)bool{
+ p:=[]Profile{};if e:=walkProfiles(path,func(x Profile){if x.Country==country||country=="ZZ"{p=append(p,x)}});e!=nil{return false}
+ prev:="";if b,e:=readCapped(preferred,256);e==nil{prev=strings.TrimSpace(string(b));if !hexID.MatchString(prev){prev=""}}
+ avoid:=map[string]bool{};if b,e:=readCapped(filepath.Join(dir,"avoid"),20000*65);e==nil{for _,id:=range strings.Fields(string(b)){if hexID.MatchString(id){avoid[id]=true}}}
+ offset:=0;offsetPath:=filepath.Join(dir,"auto-offset")
+ if b,e:=readCapped(offsetPath,64);e==nil{if n,e:=strconv.Atoi(strings.TrimSpace(string(b)));e==nil{offset=n}}
+ now:=time.Now().Unix()
+ candidates,next:=autoBatchProfiles(p,country,prev,readHealth(health),healthHistory(health,now),avoid,now,offset)
+ if len(candidates)==0{return false}
+ writeCandidates(candidates,dir)
+ write(offsetPath,[]byte(strconv.Itoa(next)+"\n"))
+ return true
+}

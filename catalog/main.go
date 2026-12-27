@@ -197,6 +197,9 @@ func main(){
  if len(a)!=4{fail()};b,e:=readCapped(a[2],128*1024);if e!=nil{fail()};var cfg M;if json.Unmarshal(b,&cfg)!=nil||!standbyConfig(cfg){fail()};b,e=json.Marshal(cfg);if e!=nil{fail()};write(a[3],b)
  case "warp-prepare":
  if len(a)!=3{fail()};b,e:=json.Marshal(configFor(nil,a[2]));if e!=nil{fail()};write(filepath.Join(a[2],"candidate-0.json"),b)
+ case "prepare-auto":
+ if len(a)!=7||!cc.MatchString(a[3])||allowed(a[3],"00","AA"){fail()}
+ if !prepareAuto(a[2],a[3],a[4],a[5],a[6]){fail()}
  case "prepare":
  if len(a)!=7||!cc.MatchString(a[3])||allowed(a[3],"00","AA"){fail()}
  var picked Profile;n:=0;if e:=walkProfiles(a[2],func(x Profile){if p,ok:=pickManual([]Profile{x},a[3],a[6]);ok{picked=p;n++}});e!=nil||n!=1{fail()};writeCandidates([]Profile{picked},a[4])

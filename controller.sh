@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.11: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.12: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.11
+  echo 0.9.12
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.11'
+  echo 'BACKEND|0.9.12'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -102,7 +102,7 @@ personal-import|personal-clear)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.11\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.12\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -307,7 +307,8 @@ start|start-long)
   if [ "$SLOT" = 00 ]; then
     [ -z "$PIN" ] || { echo "ERROR: invalid manual selection"; exit 0; }
   else
-    [ "$SLOT" != AA ] && [ "$1" = start-long ] && printf '%s\n' "$PIN" | grep -Eq '^[0-9a-f]{10}$' || { echo "ERROR: choose a server manually"; exit 0; }
+    [ "$SLOT" != AA ] && [ "$1" = start-long ] || { echo "ERROR: choose a country"; exit 0; }
+    if [ -n "$PIN" ]; then printf '%s\n' "$PIN" | grep -Eq '^[0-9a-f]{10}$' || { echo "ERROR: invalid manual selection"; exit 0; }; fi
   fi
   if [ "$SLOT" = ZZ ]; then
     [ -s "$BASE/personal.json" ] || { echo "ERROR: personal catalog missing"; exit 0; }
@@ -338,7 +339,7 @@ supervisor)
       journal "TV_POWER_OFF"
       "$BASE/catalog-tool" power-close >/dev/null 2>&1 || journal "TV_POWER_CLOSE_UNCONFIRMED"
     fi
-    rm -f "$RUN/power-off"
+    rm -f "$RUN/power-off" "$RUN/auto-offset"
     journal "SESSION_END $RESULT"
     printf '%s\n' "$RESULT" > "$BASE/last-state"
     rm -f "$RUN/state" "$RUN/state.tmp" "$RUN/stop" "$RUN/worker.log" "$RUN/pid" "$RUN/session-result" "$RUN/healthy-since" "$RUN/avoid" "$RUN/last-failed" "$RUN/pin" "$RUN/next" "$RUN/recent.tmp" "$RUN/live-request" "$RUN/live-state" "$RUN/live-links" "$RUN/live-catalog" "$RUN/entry-avoid" "$RUN/entry-last.tmp" "$RUN/sub-request" "$RUN/sub-state" "$RUN/sub-body" "$RUN/sub-new" "$RUN/sub-http"
@@ -399,7 +400,7 @@ supervisor)
       continue
     fi
     RETRIES=$((RETRIES+1))
-    if [ "$RETRIES" -gt 3 ]; then if [ -f "$RUN/pin" ]; then RESULT="ERROR: selected server unavailable; choose another"; else RESULT="ERROR: automatic reconnect exhausted"; fi; break; fi
+    if [ "$RETRIES" -gt 3 ]; then if [ -f "$RUN/pin" ]; then RESULT="ERROR: selected server unavailable; choose another"; elif [ "$RESULT" = "RETRY: country exits unavailable" ]; then RESULT="ERROR: country exits unavailable"; else RESULT="ERROR: automatic reconnect exhausted"; fi; break; fi
     DELAY=$((RETRIES*10))
     say "RECONNECTING $RETRIES 3"
     while [ "$DELAY" -gt 0 ] && [ ! -f "$RUN/stop" ]; do sleep 1; DELAY=$((DELAY-1)); done
@@ -837,14 +838,18 @@ if [ "$1" = scan-worker ]; then
   done
   exit 0
 fi
-# WARP-only or exactly one explicitly selected exit, including private profiles.
+# WARP-only, optional explicit pin, or a bounded ranked batch for the chosen country.
 if [ "$SLOT" = 00 ]; then
   "$BASE/catalog-tool" warp-prepare "$RUN" || die "WARP config generation failed"
 else
-  [ "$SLOT" != AA ] && [ -f "$RUN/pin" ] || die "choose a server manually"
-  read -r PIN < "$RUN/pin" || die "manual server selection unreadable"
+  [ "$SLOT" != AA ] || die "choose a country"
   LIST="$PUBLIC"; [ "$SLOT" != ZZ ] || LIST="$BASE/personal.json"
-  "$BASE/catalog-tool" prepare "$LIST" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" "$PIN" || die "selected server missing or ambiguous; choose another"
+  if [ -f "$RUN/pin" ]; then
+    read -r PIN < "$RUN/pin" || die "manual server selection unreadable"
+    "$BASE/catalog-tool" prepare "$LIST" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" "$PIN" || die "selected server missing or ambiguous; choose another"
+  else
+    "$BASE/catalog-tool" prepare-auto "$LIST" "$SLOT" "$RUN" "$BASE/preferred-$SLOT" "$BASE/health-v2.tsv" || die "no compatible servers in selected country"
+  fi
 fi
 cat > "$BASE/hev.yml" <<'YAML'
 tunnel:
@@ -924,7 +929,7 @@ select_exit "" 6 || {
     journal "EXIT_BATCH_SHARED_ENTRY_UNVERIFIED"
     retry "WARP entry lost during exit selection"
   fi
-  if [ -f "$RUN/pin" ]; then retry "selected server unavailable"; else retry "WARP exit unavailable"; fi
+  if [ -f "$RUN/pin" ]; then retry "selected server unavailable"; elif [ "$SLOT" = 00 ]; then retry "WARP exit unavailable"; else retry "country exits unavailable"; fi
 }
 check_stop
 : > hev.log
@@ -1165,15 +1170,7 @@ while :; do
     check_stop
   fi
   if [ -n "$B" ] && ! kill -0 "$B" 2>/dev/null; then wait "$B" 2>/dev/null || true; B=""; fi
-  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ "$SLOT" != 00 ] && [ ! -f "$RUN/pin" ] && [ "$NOW" -ge "$STANDBY_DUE" ] && [ -z "$B" ] && [ -z "$L" ] && [ ! -f "$RUN/live-request" ] && [ ! -f "$RUN/sub-request" ]; then
-    STANDBY_DUE=$((NOW+240))
-    if optional_memory_ok 163840; then
-      standby_probe &
-      B=$!
-    else
-      journal "STANDBY_SKIPPED memory"
-    fi
-  fi
+  # Automatic selection does not run extra Xray probes during healthy playback.
   if [ -n "$L" ] && ! kill -0 "$L" 2>/dev/null; then wait "$L" 2>/dev/null || true; L=""; fi
   if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ -z "$L" ] && [ -z "$B" ] && [ -f "$RUN/sub-request" ]; then
     printf '%s\n' RUNNING > "$RUN/sub-state"
