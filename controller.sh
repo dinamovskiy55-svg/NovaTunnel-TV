@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.20: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.21: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.20
+  echo 0.9.21
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.20'
+  echo 'BACKEND|0.9.21'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -146,7 +146,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.20\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.21\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
@@ -398,7 +398,9 @@ supervisor)
     # Only close our own UI after a power-triggered, successful network cleanup.
     if [ -f "$RUN/power-off" ] && [ "$RESULT" = OFF ]; then
       journal "TV_POWER_OFF"
-      "$BASE/catalog-tool" power-close >/dev/null 2>&1 || journal "TV_POWER_CLOSE_UNCONFIRMED"
+      if [ "$(cat "$RUN/power-off" 2>/dev/null)" = TV_POWER_OFF ]; then
+        "$BASE/catalog-tool" power-close >/dev/null 2>&1 || journal "TV_POWER_CLOSE_UNCONFIRMED"
+      fi
     fi
     rm -f "$RUN/power-off" "$RUN/auto-offset"
     journal "SESSION_END $RESULT"
@@ -410,7 +412,7 @@ supervisor)
   trap 'touch "$RUN/stop"' INT TERM HUP
   # One read-only event subscription for the lifetime of the VPN supervisor.
   # The worker and its route cleanup remain independent of the GUI.
-  if [ -x "$BASE/catalog-tool" ] && command -v luna-send >/dev/null 2>&1; then
+  if [ -x "$BASE/catalog-tool" ]; then
     "$BASE/catalog-tool" power-watch "$RUN" >/dev/null 2>&1 &
     POWER_WATCH=$!
   fi
@@ -1392,6 +1394,7 @@ while :; do
     cap_logs
     if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
     if prove; then
+      check_stop
       MISSES=0
       PROBE_GAP=30
       if [ "$LEASE" = 0 ] && [ "$ELAPSED" -ge 300 ]; then PROBE_GAP=45; fi
@@ -1401,8 +1404,10 @@ while :; do
       MISSES=$((MISSES+1))
       if [ "$MISSES" -ge 3 ]; then
         WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
+        check_stop
         if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
         WITNESS=$(curl -q -4fsS --proto '=https' --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
+        check_stop
         if [ "$SLOT" = 00 ]; then
           printf '%s\n' "$WITNESS" | grep -q '^warp=on$' || retry "Xray WARP unverified"
         else
