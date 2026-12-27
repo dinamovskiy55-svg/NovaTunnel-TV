@@ -11,7 +11,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.3');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.4');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -19,7 +19,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.3\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.4\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -32,8 +32,8 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='speed quick')out='SPEED|0123456789|100|2|5';
  else if(action==='traffic')out='TRAFFIC|12000000|1000000';
  else if(action==='health ZZ'){out='HEALTH|ZZ|0|0|0|1\nROW|0123456789|NEW|0|0|0';}
- else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|6|6|3|4\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6\nQUICK|012345678a|1|85|3|3\nRATE|012345678a|800';}
- else if(action==='scan UA'||action==='scan UA quick'||action==='scan UA speed'){out='SCANNING UA 0 3';phase='OFF';}
+ else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|3|3|3|4\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6\nQUICK|012345678a|1|85|3|3\nRATE|012345678a|800';}
+ else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
  else if(action==='prune UA'){out='PRUNED 1';phase='OFF';}
  else if(action==='stop'){out='STOP_REQUESTED';phase='OFF';}
  else throw Error(action);
@@ -70,7 +70,6 @@ console.log('All UI checks including favorites, speed, traffic and automation pa
 
 s=scenario('00|0\nHEALTH|1\nUA|4','OFF','OFF',false,false,{'nova-country':'"UA"','nova-automation':'{"connect":true}'});s.connect();assert.ok(!s.calls.some(x=>x.startsWith('start-long')));assert.equal(s.elements.long.disabled,true);
 
-s=scenario('00|0\nHEALTH|1\nUA|4');s.elements.manage.onclick();s.step();s.elements.scanQuick.onclick();s.step();assert.ok(s.calls.includes('scan UA quick'));s.step();s.elements.scanSpeed.onclick();s.step();assert.ok(s.calls.includes('scan UA speed'));
 
 assert.doesNotMatch(html,/id="(?:launchYT|launchNF|launchCustom|customID|dnsMode|traffic)"/);
 s=scenario('00|0\nUA|5');s.elements.tools.onclick();s.elements.tabAdvanced.onclick();s.elements.resetPrefs.onclick();assert.match(s.elements.resetPrefs.textContent,/Подтвердить/);s.elements.resetPrefs.onclick();assert.match(s.elements.resetNote.textContent,/сброшены/);assert.ok(!s.calls.includes('personal-clear'));

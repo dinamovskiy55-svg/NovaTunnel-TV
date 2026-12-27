@@ -20,6 +20,7 @@ class ScanTest(unittest.TestCase):
         return self.shell(body+"classify_scan() {"+CLASSIFY+'\nclassify_scan\nprintf "%s %s\\n" "$RESULT" "$MS"')
 
     def test_confirmed(self):
+        self.assertEqual(self.classify(3,3,1,0,0,0,"20 40 60"),"OK 40")
         self.assertEqual(self.classify(6,6,2,0,1,1,"10 30 100 200 500 900"),"OK 150")
         self.assertEqual(self.classify(4,6,2,0,1,0,"10 100 300 500"),"OK 200")
 
@@ -60,18 +61,29 @@ echo OK
         self.assertEqual(self.shell(body),"OK")
 
     def test_scan_download_measurement(self):
-        func=SOURCE.split("  measure_scan_speed() {",1)[1].split("  # Two independent Xray starts",1)[0]
+        func=SOURCE.split("  measure_scan_speed() {",1)[1].split("  # The same core",1)[0]
         body="measure_scan_speed() {"+func+"""
-curl(){ printf '%s\\n' "$PAYLOAD"; }
-PAYLOAD='200 5000000 0.500'
+curl(){ printf '%s\\n' "$PAYLOAD"; return "$MOCK_RC"; }
+MOCK_RC=0
+PAYLOAD='200 10000000 0.500 1.500'
 measure_scan_speed
 [ "$RATE" = 800 ]
-PAYLOAD='200 4999999 0.500'
+MOCK_RC=28
+PAYLOAD='200 3000000 1.000 4.000'
+measure_scan_speed
+[ "$RATE" = 80 ]
+PAYLOAD='200 1000 1.000 4.000'
 if measure_scan_speed; then exit 7; fi
-PAYLOAD='302 5000000 0.500'
+PAYLOAD='302 3000000 1.000 4.000'
 if measure_scan_speed; then exit 8; fi
-PAYLOAD='200 5000000 0'
+PAYLOAD='200 3000000 3.950 4.000'
 if measure_scan_speed; then exit 9; fi
+MOCK_RC=0
+PAYLOAD='200 9999999 0.500 1.500'
+if measure_scan_speed; then exit 10; fi
+MOCK_RC=18
+PAYLOAD='200 10000000 0.500 1.500'
+if measure_scan_speed; then exit 11; fi
 echo OK
 """
         self.assertEqual(self.shell(body),"OK")

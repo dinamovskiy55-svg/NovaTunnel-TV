@@ -1,10 +1,10 @@
-# NovaTunnel TV 0.9.3 public alpha
+# NovaTunnel TV 0.9.4 public alpha
 
 Already rooted compatible LG webOS, functioning Homebrew root service, TUN, ARM64 or experimental ARMv7 and one IPv4 gateway over ethN or wlanN required. Wi-Fi is experimental.
 
 Add https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json or install the verified IPK. For the ZIP run sha256sum -c SHA256SUMS. Disconnect VPN before upgrade, retain the previous IPK, and preserve the application and WARP identity. Use Install VPN on a fresh TV or Update components on an existing installation. Fresh setup requires GitHub and WARP access. Free space checks include backup requirements. Do not use the old SSH backend installer.
 
-Test WARP-only first, then choose a country and an individual relay. No automatic exit selection. Manual scans run with VPN disconnected, one profile at a time. Quick, speed and full modes; speed uses 5 MB per verified server. Sort/filter is page-local. Personal HTTPS subscriptions import once, up to 32 supported profiles.
+Test WARP-only first, then choose a country and an individual relay. No automatic exit selection. Manual scans run with VPN disconnected, one profile at a time. One mixed scan with HTTPS and country/IP proof, a download capped at 4 seconds total and 10 MB per verified candidate, and retries for ambiguous results. Body throughput excludes time to first byte; insufficient measurements are unavailable. Sort/filter is page-local. Personal HTTPS subscriptions import once, up to 32 supported profiles.
 
 If a worker crashes, press Stop. If processes or routes remain, power-cycle the TV and press Stop again. The new UI can release an abandoned legacy session after checking that no VPN interface, routes or processes remain. If recovery is refused, request diagnosis rather than deleting routes or credentials. Backups are under /var/lib/novatunnel-tv/backup.* and the most recent pointer is private-alpha-backup. Rollback requires matching old components and IPK; never roll back an active connection. Power-loss recovery is not guaranteed.
 

@@ -1,4 +1,4 @@
-# NovaTunnel TV 0.9.3 — public alpha
+# NovaTunnel TV 0.9.4 — public alpha
 
 Experimental VPN client for already rooted LG webOS TVs with a working Homebrew root service and TUN. Based on 0.9.1 plus public LAN/Wi-Fi route fixes. No user WARP identity or personal subscription is included.
 
@@ -7,7 +7,7 @@ https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/ap
 
 - WARP-only or explicitly selected public/personal exit; no automatic exit selection.
 - Xray 26.12.22, Aether 2.5.4 and HEV 2.21.0; architecture-specific ARM64/experimental ARMv7.
-- Manual quick, speed and full country scans with bounded pages, non-destructive hiding, measured download rate and HTTPS latency.
+- One mixed country scan: HTTPS reachability and country/IP proof, sequential time-limited download, retry only ambiguous candidates, non-destructive hiding. A healthy first pass uses one core launch. Throughput excludes time to first byte; at most 4 seconds total and 10 MB per candidate. Short/failed measurements may be unavailable.
 - Bundled public seed, cached catalog, optional daily refresh and one-shot HTTPS personal subscription import through verified WARP.
 - Four settings tabs, economy UI mode, traffic measurements, diagnostics, UI-only reset, and backups on bundled updates.
 - Single physical IPv4 default over ethN/wlanN, checked at startup and during connection. Bounded reconnect on network change and WARP gateway/port fallback including initial registration.

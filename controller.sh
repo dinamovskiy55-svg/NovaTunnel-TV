@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.3: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.4: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -49,11 +49,11 @@ local_link_state() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.3
+  echo 0.9.4
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.3'
+  echo 'BACKEND|0.9.4'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -85,7 +85,7 @@ personal-import|personal-clear)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.3\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.4\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -123,8 +123,8 @@ health)
   exit 0 ;;
 scan)
   SLOT="${2:-}"
-  SCAN_MODE="${3:-full}"
-  case "$SCAN_MODE" in quick|speed|full) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
+  SCAN_MODE="${3:-mixed}"
+  case "$SCAN_MODE" in mixed|quick|speed|full) ;; *) echo "ERROR: invalid scan mode"; exit 0;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && [ "$SLOT" != ZZ ] || { echo "ERROR: choose country"; exit 0; }
   [ -s "$PUBLIC" ] || { echo "ERROR: catalog missing"; exit 0; }
   if ! mkdir "$RUN" 2>/dev/null; then echo "BUSY: stop VPN first"; exit 0; fi
@@ -138,8 +138,8 @@ prune)
 scan-worker)
   [ -d "$RUN" ] || exit 1
   SLOT="${2:-}"
-  SCAN_MODE="${3:-full}"
-  case "$SCAN_MODE" in quick|speed|full) ;; *) exit 1;; esac
+  SCAN_MODE="${3:-mixed}"
+  case "$SCAN_MODE" in mixed|quick|speed|full) ;; *) exit 1;; esac
   valid_slot "$SLOT" && [ "$SLOT" != 00 ] && [ "$SLOT" != AA ] && [ "$SLOT" != ZZ ] || exit 1
   printf '%s\n' "$$" > "$RUN/pid" ;;
 subscription-request)
@@ -599,6 +599,7 @@ done
 if awk 'FNR>1 && ($2 ~ /:071B$/ || $2 ~ /:4968$/) && $4=="0A" {found=1} END{exit !found}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then die "proxy port occupied"; fi
 # Manual health scans use the same WARP -> exit chain as normal connections.
 # No TUN, default-route changes or simultaneous Xray instances.
+# Mixed scan: one core for a healthy server, retry only ambiguous results.
 if [ "$1" = scan-worker ]; then
   [ -x "$BASE/catalog-tool" ] || die "catalog helper missing"
   TOTAL=$("$BASE/catalog-tool" scan-plan "$PUBLIC" "$SLOT" "$BASE/health-v2.tsv" "$RUN/scan-plan") || die "no servers to scan"
@@ -613,7 +614,7 @@ if [ "$1" = scan-worker ]; then
   # Each request uses the explicit SOCKS chain and normal certificate validation.
   # No redirect, no cached page, bounded response size and timeout.
   fetch_probe() {
-    curl -q -4fsS --noproxy "" --socks5-hostname "127.0.0.1:$1" --proto '=https' --connect-timeout 4 --max-time 8 --max-filesize 65536 -H 'Cache-Control: no-cache' -w '\n%{http_code} %{time_total}\n' "$2"
+    curl -q -4fsS --noproxy "" --socks5-hostname "127.0.0.1:$1" --proto '=https' --connect-timeout 4 --max-time 5 --max-filesize 65536 -H 'Cache-Control: no-cache' -w '\n%{http_code} %{time_total}\n' "$2"
   }
   read_probe() {
     META=$(printf '%s\n' "$1" | tail -n 1)
@@ -690,13 +691,21 @@ if [ "$1" = scan-worker ]; then
     HITS=$((HITS+1))
     TIMES="$TIMES $LATENCY"
   }
-  # Explicit single-stream 5 MB download; a failed test is not a relay failure.
+  # Time-limited sequential download; accept intentional timeout only after
+  # enough payload and a measurable body interval. Never count an HTTP error.
   measure_scan_speed() {
-    DATA=$(curl -q -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --connect-timeout 4 --max-time 15 --max-filesize 5000000 -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_total}\n' 'https://speed.cloudflare.com/__down?bytes=5000000') || return 1
-    RATE=$(printf '%s\n' "$DATA" | awk 'NF==3 && $1==200 && $2==5000000 && $3>0 {r=int($2*8/$3/100000+0.5);if(r>0&&r<=100000)print r}')
+    RC=0
+    DATA=$(curl -q -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --proto '=https' --connect-timeout 3 --max-time 4 --max-filesize 10000000 -H 'Cache-Control: no-cache' -o /dev/null -w '%{http_code} %{size_download} %{time_starttransfer} %{time_total}\n' 'https://speed.cloudflare.com/__down?bytes=10000000' 2>/dev/null) || RC=$?
+    RATE=$(printf '%s\n' "$DATA" | awk -v rc="$RC" '
+      NF==4 && $1==200 && $2~/^[0-9]+$/ && $2>=131072 && $2<=10000000 &&
+      $3~/^[0-9]+([.][0-9]+)?$/ && $4~/^[0-9]+([.][0-9]+)?$/ &&
+      $3>0 && $4<4.5 && $4-$3>=0.15 &&
+      ((rc==0 && $2==10000000) || (rc==28 && $4>=3.8 && $4-$3>=1)) {
+        r=int($2*8/($4-$3)/100000+0.5);if(r>0&&r<=100000)print r
+      }')
     [ -n "$RATE" ]
   }
-  # Two independent Xray starts, not just repeated requests on one session.
+  # The same core serves the availability and sequential download tests.
   probe_round() {
     ROUND_GEO=0; ROUND_WEB=0
     check_stop
@@ -718,8 +727,9 @@ if [ "$1" = scan-worker ]; then
       check_stop
       TRIES=$((TRIES+1))
       if mozilla_probe 18792; then add_hit; ROUND_WEB=1; fi
-      if [ "$MEASURE_ROUND" = 1 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
+      if [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
         check_stop
+        SPEED_TRIED=1
         RATE=0
         if ! measure_scan_speed; then RATE=0; fi
         check_stop
@@ -736,7 +746,7 @@ if [ "$1" = scan-worker ]; then
   }
   classify_scan() {
     RESULT=PARTIAL
-    if [ "$GOOD_ROUNDS" -eq 2 ] && [ "$LOCAL_ERROR" -eq 0 ]; then
+    if [ "$LOCAL_ERROR" -eq 0 ] && { [ "$GOOD_ROUNDS" -eq 2 ] || { [ "$GOOD_ROUNDS" -eq 1 ] && [ "$HITS" -eq 3 ] && [ "$TRIES" -eq 3 ]; }; }; then
       RESULT=OK
     elif [ "$HITS" -eq 0 ] && [ "$TRIES" -eq 6 ] && [ "$LOCAL_ERROR" -eq 0 ] && [ "$BEFORE" = 1 ] && [ "$AFTER" = 1 ]; then
       RESULT=FAIL
@@ -762,24 +772,23 @@ if [ "$1" = scan-worker ]; then
     [ "$WANT" = "$SLOT" ] || die "invalid candidate country"
     printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
     BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; GEO_MISMATCH=0; TIMES=""
-    RATE=0; MEASURE_ROUND=0
-    if [ "$SCAN_MODE" = full ]; then
+    RATE=0; SPEED_TRIED=0
+    entry_probe || die "WARP entry lost; scan interrupted"
+    probe_round || LOCAL_ERROR=1
+    check_stop
+    [ "$(network_path)" = "$NET" ] || die "local network changed; scan interrupted"
+    entry_probe || die "WARP entry lost; scan interrupted"
+    # Healthy servers have three successful requests including country proof.
+    # Retry only doubtful ones; verify all reference endpoints on either
+    # side of the retry before declaring a zero-response candidate unavailable.
+    if [ "$GOOD_ROUNDS" -ne 1 ] || [ "$HITS" -ne 3 ] || [ "$LOCAL_ERROR" -ne 0 ]; then
       if reference_all; then BEFORE=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
       probe_round || LOCAL_ERROR=1
       check_stop
       entry_probe || die "WARP entry lost; scan interrupted"
-      MEASURE_ROUND=1
-      probe_round || LOCAL_ERROR=1
-      check_stop
       if [ "$HITS" -eq 0 ] && [ "$BEFORE" = 1 ]; then
         if reference_all; then AFTER=1; else entry_probe || die "WARP entry lost; scan interrupted"; fi
       fi
-    else
-      entry_probe || die "WARP entry lost; scan interrupted"
-      [ "$SCAN_MODE" != speed ] || MEASURE_ROUND=1
-      probe_round || LOCAL_ERROR=1
-      check_stop
-      entry_probe || die "WARP entry lost; scan interrupted"
     fi
     [ "$(network_path)" = "$NET" ] || die "local network changed; scan interrupted"
     classify_scan
@@ -793,16 +802,8 @@ if [ "$1" = scan-worker ]; then
     AT=$(date +%s)
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
     cap_logs
-    if [ "$SCAN_MODE" = full ]; then
-      printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
-    else
-      QUICK=0
-      if [ "$GOOD_ROUNDS" -eq 1 ] && [ "$LOCAL_ERROR" -eq 0 ]; then QUICK=1; fi
-      printf '%s %s %s %s %s %s\n' "$ID" "$AT" "$QUICK" "$MS" "$HITS" "$TRIES" >> "$BASE/scan-quick.tsv" || die "cannot save quick result"
-    fi
-    if [ "$SCAN_MODE" != quick ]; then
-      printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"
-    fi
+    printf '%s %s %s %s %s %s %s\n' "$ID" "$RESULT" "$MS" "$AT" "$HITS" "$TRIES" "$REASON" >> "$BASE/health-v2.tsv" || die "cannot save result"
+    printf '%s %s %s\n' "$ID" "$AT" "$RATE" >> "$BASE/scan-speed.tsv" || die "cannot save speed result"
     cap_scan_logs
     DONE=$((DONE+1))
     say "SCANNING $SLOT $DONE $TOTAL"

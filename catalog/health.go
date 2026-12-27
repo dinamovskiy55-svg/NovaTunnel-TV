@@ -30,7 +30,7 @@ func readHealthWithReasons(path string) (map[string]Health,map[string]string) {
   if e1!=nil||e2!=nil||at<=0{continue}
   hits,e3:=strconv.Atoi(v[4]);tries,e4:=strconv.Atoi(v[5])
   if e3!=nil||e4!=nil||hits<0||tries<0||tries>6||hits>tries||ms<0||ms>30000||(hits==0)!=(ms==0){continue}
-  if v[1]=="OK"&&hits>=4&&tries==6||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{m[v[0]]=Health{v[1],ms,at,hits,tries};delete(reasons,v[0]);if len(v)==7&&allowed(v[6],"OK","NO_RESPONSE","LOCAL","GEO","REFERENCE","ENDPOINT"){reasons[v[0]]=v[6]}}
+  if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3)||v[1]=="PARTIAL"||v[1]=="FAIL"&&hits==0&&tries==6{m[v[0]]=Health{v[1],ms,at,hits,tries};delete(reasons,v[0]);if len(v)==7&&allowed(v[6],"OK","NO_RESPONSE","LOCAL","GEO","REFERENCE","ENDPOINT"){reasons[v[0]]=v[6]}}
  }
  return m,reasons
 }
@@ -43,9 +43,9 @@ func healthHistory(path string,now int64)map[string]History{
  s:=bufio.NewScanner(io.LimitReader(f,32*1024*1024))
  for s.Scan(){v:=strings.Fields(s.Text());if (len(v)!=6&&len(v)!=7)||!hexID.MatchString(v[0]){continue}
  at,e1:=strconv.ParseInt(v[3],10,64);hits,e2:=strconv.Atoi(v[4]);tries,e3:=strconv.Atoi(v[5])
- if e1!=nil||e2!=nil||e3!=nil||at<=0||at>now||now-at>604800||tries!=6||hits<0||hits>tries{continue}
+ if e1!=nil||e2!=nil||e3!=nil||at<=0||at>now||now-at>604800||(tries!=6&&tries!=3)||hits<0||hits>tries{continue}
  if v[1]!="OK"&&v[1]!="PARTIAL"&&v[1]!="FAIL"{continue}
- h:=out[v[0]];h.Total++;if v[1]=="OK"&&hits>=4{h.Good++};out[v[0]]=h
+ h:=out[v[0]];h.Total++;if v[1]=="OK"&&(hits>=4&&tries==6||hits==3&&tries==3){h.Good++};out[v[0]]=h
  }
  return out
 }
@@ -55,7 +55,7 @@ func rankCandidates(p []Profile,h map[string]Health,prev string,now int64){rankH
 func rankHistory(p []Profile,h map[string]Health,history map[string]History,prev string,now int64){
  sort.SliceStable(p,func(i,j int)bool{
   a,b:=h[p[i].ID],h[p[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now)
-  if ra!=rb{return ra<rb};if ra==0||ra==1{if a.Hits!=b.Hits{return a.Hits>b.Hits};if ra==0&&history!=nil{ha,hb:=history[p[i].ID],history[p[j].ID];sa,sb:=(ha.Good+2)*(hb.Total+3),(hb.Good+2)*(ha.Total+3);if sa!=sb{return sa>sb}};if a.MS!=b.MS{return a.MS<b.MS}}
+  if ra!=rb{return ra<rb};if ra==0||ra==1{if a.Tries>0&&b.Tries>0&&a.Hits*b.Tries!=b.Hits*a.Tries{return a.Hits*b.Tries>b.Hits*a.Tries};if (a.Tries>0)!=(b.Tries>0){return a.Tries>0};if ra==0&&history!=nil{ha,hb:=history[p[i].ID],history[p[j].ID];sa,sb:=(ha.Good+2)*(hb.Total+3),(hb.Good+2)*(ha.Total+3);if sa!=sb{return sa>sb}};if a.MS!=b.MS{return a.MS<b.MS}}
   if (p[i].ID==prev)!=(p[j].ID==prev){return p[i].ID==prev};return false
  })
 }

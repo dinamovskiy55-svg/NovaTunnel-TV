@@ -74,3 +74,11 @@ func TestSeparateScanMeasurements(t *testing.T){
 }
 
 func TestHealthPages(t *testing.T){for _,x:=range [][4]int{{451,0,0,200},{451,200,200,400},{451,400,400,451},{451,600,0,200},{0,0,0,0}}{a,b:=healthBounds(x[0],x[1]);if a!=x[2]||b!=x[3]{t.Fatal(x,a,b)}}}
+
+func TestMixedHealthyRecord(t *testing.T){
+ now:=int64(1000000); id:=fmt.Sprintf("%064x",1); path:=filepath.Join(t.TempDir(),"health-v2.tsv")
+ if e:=os.WriteFile(path,[]byte(fmt.Sprintf("%s OK 90 %d 3 3 OK\n",id,now)),0600);e!=nil{t.Fatal(e)}
+ h:=readHealth(path)[id];if h.State!="OK"||h.Hits!=3||h.Tries!=3{t.Fatal(h)}
+ if hist:=healthHistory(path,now)[id];hist.Good!=1||hist.Total!=1{t.Fatal(hist)}
+ p:=[]Profile{{ID:"old"},{ID:id}};m:=map[string]Health{"old":{"OK",200,now,6,6},id:h};rankHistory(p,m,nil,"",now);if p[0].ID!=id{t.Fatal("mixed latency rank",p)}
+}

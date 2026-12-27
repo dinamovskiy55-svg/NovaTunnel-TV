@@ -108,7 +108,7 @@ mv "$W/hev" "$BASE/hev"
 mv "$W/catalog-tool" "$BASE/catalog-tool"
 mv "$W/seed.json" "$BASE/seed.json"
 mv "$W/controller.sh" "$BASE/controller.sh"
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.3' ] || die "Version check failed"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.4' ] || die "Version check failed"
 mv "$W/backup-path" "$BASE/private-alpha-backup"
 SUCCESS=1
 printf '%s\n' 'UPGRADE_OK'
