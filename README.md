@@ -21,3 +21,5 @@ Read INSTALL-RU.md or INSTALL-EN.md. Do not use the legacy SSH backend installer
 0.9.6: choose buttons or Magic Remote pointer at each fresh launch. Switch via the main header or Connection settings; switching never restarts VPN. The compatible network backend remains 0.9.5, so an installed 0.9.5 backend does not need another component upgrade.
 
 0.9.7: live inbound/outbound TUN throughput on the dashboard, computed from cumulative byte deltas and elapsed time (about 2 seconds, 10 seconds in economy mode). No active downloads. Pauses when dashboard/performance view is hidden; last manual speed test is shown separately. Backend 0.9.5 retained.
+
+0.9.8: optional live traffic display (on by default), switch in Performance settings, preference saved. Samples ~500 ms normally, ~2 s in economy mode, light smoothing, no invented idle activity. Disabled means no automatic traffic polls; manual speed tests remain available. Backend 0.9.5 retained.
