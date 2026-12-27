@@ -4,7 +4,7 @@ const html=fs.readFileSync('app/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
 function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
- const elements={},calls=[],queue=[];let tick,keyHandler,visibilityHandler,phase=status,listing=initial,now=1700000000000,traffic='TRAFFIC|12000000|1000000';
+ const elements={},calls=[],queue=[];let tick,keyHandler,visibilityHandler,timeoutHandler,dropStatus=false,lateReply=null,phase=status,listing=initial,now=1700000000000,traffic='TRAFFIC|12000000|1000000';
  function element(){return {disabled:false,hidden:false,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
  const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn;if(name==='visibilitychange')visibilityHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
@@ -41,13 +41,13 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='prune UA'){out='PRUNED 1';phase='OFF';}
  else if(action==='stop'){out='STOP_REQUESTED';phase='OFF';}
  else throw Error(action);
- queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:out})));
+ if(action==='status'&&dropStatus){dropStatus=false;lateReply=()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:out}));return}queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true,stdoutString:out})));
  }}
- const ctx={Date:{now:()=>now},document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(){return 1},clearTimeout(){},setInterval(fn){tick=fn}};
+ const ctx={Date:{now:()=>now},document:doc,window:{PalmServiceBridge:Bridge},localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:initial.includes('HEALTH|1')&&k==='nova-country'?'"UA"':null},setItem(k,v){storage[k]=v}},setTimeout(fn){timeoutHandler=fn;return 1},clearTimeout(){},setInterval(fn){tick=fn}};
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
  if(startupMode){elements[startupMode==='pointer'?'modePointer':'modeRemote'].onclick();drain();}
- return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v},visibility(v){doc.hidden=v;visibilityHandler();drain()}};
+ return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v},dropStatus(){dropStatus=true},timeout(){timeoutHandler();drain()},lateReply(){if(lateReply)lateReply();drain()},visibility(v){doc.hidden=v;visibilityHandler();drain()}};
 }
 let s=scenario('00|0');assert.deepEqual(s.calls,['catalog','status','refresh-list']);s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
 s=scenario('00|0\nUA|5');assert.deepEqual(s.calls,['catalog','status']);s.click();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);s.step();assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
@@ -157,3 +157,7 @@ console.log('Discovery and personal startup check tests passed');
 
 // Returning to foreground must request status, never stop/start the active tunnel.
 let recovery=scenario("00|0\nUA|5","ON_IPV4 U32 DE FRA 104.28.1.1 00");recovery.visibility(true);let n=recovery.calls.length;recovery.step(20000);assert.equal(recovery.calls.length,n);recovery.visibility(false);assert.equal(recovery.calls[recovery.calls.length-1],"status");assert.equal(recovery.elements.state.textContent,"Подключено");assert.ok(!recovery.calls.includes("stop"));
+
+recovery.dropStatus();recovery.visibility(false);recovery.timeout();assert.match(recovery.elements.state.textContent,/Восстанавливаем связь/);assert.equal(recovery.elements.retryService.hidden,false);recovery.lateReply();assert.match(recovery.elements.state.textContent,/Восстанавливаем связь/);recovery.elements.retryService.onclick();recovery.step(500);assert.equal(recovery.elements.state.textContent,"Подключено");assert.equal(recovery.elements.stop.disabled,false);assert.equal(recovery.elements.retryService.hidden,true);assert.ok(!recovery.calls.includes("stop"));
+
+let filtered=scenario("00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5");filtered.elements.server.onclick();filtered.elements.tabSavedServers.onclick();filtered.elements.discoverSearch.onclick();filtered.step(500);filtered.elements.discoverCountry.value="DE";filtered.elements.discoverCountry.onchange();filtered.step(500);assert.ok(filtered.calls.includes("discover-list 0 DE ALL STABLE"));filtered.elements.discoverOnly.onclick();filtered.step(500);assert.ok(filtered.calls.includes("discover-list 0 DE OK STABLE"));filtered.elements.discoverSort.onclick();filtered.step(500);assert.ok(filtered.calls.includes("discover-list 0 DE OK LATENCY"));
