@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.13: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.14: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.13
+  echo 0.9.14
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.13'
+  echo 'BACKEND|0.9.14'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -117,7 +117,7 @@ discover-search|discover-list|discover-add)
   fi
   if [ -s "$BASE/discovery.json" ]; then "$BASE/catalog-tool" discovery-list "$BASE/discovery.json" "$BASE/personal.json" "$BASE/health-v2.tsv" 0 || echo 'DISCOVERY|FAILED'; else echo 'DISCOVERY|EMPTY'; fi
   exit 0 ;;
-personal-import|personal-clear)
+personal-import|personal-clear|personal-delete)
   # Local, explicit action only; no URL fetch, no command interpolation.
   mkdir "$RUN" 2>/dev/null || { echo 'PERSONAL|BUSY'; exit 0; }
   trap 'rm -f "$RUN/personal.new"; rmdir "$RUN" 2>/dev/null || true' EXIT
@@ -125,6 +125,12 @@ personal-import|personal-clear)
   if [ "$1" = personal-clear ]; then
     [ "$#" = 1 ] || { echo 'PERSONAL|INVALID'; exit 0; }
     rm -f "$BASE/personal.json" || { echo 'PERSONAL|FAILED'; exit 0; }
+    echo 'PERSONAL|OK'; exit 0
+  fi
+  if [ "$1" = personal-delete ]; then
+    [ "$#" = 2 ] || { echo 'PERSONAL|INVALID'; exit 0; }
+    "$BASE/catalog-tool" personal-delete "$BASE/personal.json" "$RUN/personal.new" "$2" || { echo 'PERSONAL|FAILED'; exit 0; }
+    mv "$RUN/personal.new" "$BASE/personal.json" || { echo 'PERSONAL|FAILED'; exit 0; }
     echo 'PERSONAL|OK'; exit 0
   fi
   [ "$#" = 2 ] || { echo 'PERSONAL|INVALID'; exit 0; }
@@ -139,7 +145,7 @@ personal-import|personal-clear)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.13\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.14\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo

@@ -182,6 +182,8 @@ func main(){
  if len(a)!=6{fail()};offset,e:=strconv.Atoi(a[5]);if e!=nil||offset<0||offset>384{fail()};if !listDiscovery(a[2],a[3],a[4],offset){fail()}
  case "discovery-add":
  if len(a)!=6||!addDiscovered(a[2],a[3],a[4],a[5]){fail()}
+ case "personal-delete":
+ if len(a)!=5||!deletePersonal(a[2],a[3],a[4]){fail()}
  case "personal-status":
  if len(a)!=4{fail()};p,ok:=savedProfiles(a[2]);if !ok{fail()};h:=readHealth(a[3]);now:=timeNow();for _,x:=range p{printDiscoveryRow("PERSONALROW",x,h,now)}
  case "personal-import":
@@ -277,4 +279,17 @@ func addDiscovered(path,personal,out,id string)bool{
  n:=0;var found Profile
  if e:=walkProfiles(path,func(x Profile){if x.ID==id&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){n++;found=x}});e!=nil||n!=1{return false}
  p=append(p,found);b,e:=json.Marshal(p);if e!=nil||len(b)>256*1024{return false};write(out,b);return true
+}
+
+
+// Remove exactly one full fingerprint, preserving every other saved profile.
+// The controller commits the staged file atomically under its session lock.
+func deletePersonal(path,out,id string)bool{
+ if !hexID.MatchString(id){return false}
+ p,ok:=savedProfiles(path);if !ok{return false}
+ keep:=[]Profile{};removed:=0
+ for _,x:=range p{if x.ID==id{removed++}else{keep=append(keep,x)}}
+ if removed!=1{return false}
+ b,e:=json.Marshal(keep);if e!=nil||len(b)>256*1024{return false}
+ write(out,b);return true
 }

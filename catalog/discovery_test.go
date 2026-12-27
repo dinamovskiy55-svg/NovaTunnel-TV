@@ -16,3 +16,16 @@ func TestDiscoveryFeedAndAdd(t *testing.T){
  if !addDiscovered(cache,personal,next,q.ID){t.Fatal("second")}
  got,ok:=savedProfiles(next);if !ok||len(got)!=2||got[0].ID!=p.ID||got[1].ID!=q.ID{t.Fatal("preserve personal")}
 }
+
+
+func TestDeletePersonal(t *testing.T){
+ dir:=t.TempDir();path:=filepath.Join(dir,"personal");out:=filepath.Join(dir,"next")
+ a:=Profile{Country:"DE",ID:strings.Repeat("a",64)}
+ b:=Profile{Country:"UA",ID:strings.Repeat("b",64)}
+ raw,_:=json.Marshal([]Profile{a,b});if e:=os.WriteFile(path,raw,0600);e!=nil{t.Fatal(e)}
+ if deletePersonal(path,out,"aaaaaaaaaa")||deletePersonal(path,out,strings.Repeat("c",64)){t.Fatal("invalid removal")}
+ if !deletePersonal(path,out,a.ID){t.Fatal("remove")}
+ p,ok:=savedProfiles(out);if !ok||len(p)!=1||p[0].ID!=b.ID{t.Fatal("lost other profile")}
+ if !deletePersonal(out,path,b.ID){t.Fatal("remove last")}
+ p,ok=savedProfiles(path);if !ok||len(p)!=0{t.Fatal("empty list")}
+}

@@ -11,7 +11,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.13');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.14');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -19,7 +19,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.13\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.14\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -35,7 +35,8 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|3|3|3|4\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6\nQUICK|012345678a|1|85|3|3\nRATE|012345678a|800';}
  else if(action==='scan ZZ personal'){out='SCANNING ZZ 0 1';phase='OFF';}
  else if(action==='discover-search'||action==='discover-list 0'){out='DISCOVERY|OK\nDISCOVERYPAGE|0|1|1\nDISCOVERYROW|'+('a'.repeat(64))+'|DE|vless|NEW|0|0';}
- else if(action==='discover-add '+('a'.repeat(64))){out='DISCOVERY|ADDED';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
+ else if(action==='discover-add '+('a'.repeat(64))){out='DISCOVERY|ADDED';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5\nPERSONALROW|'+('a'.repeat(64))+'|DE|vless|NEW|0|0';}
+ else if(action==='personal-delete '+('a'.repeat(64))){out='PERSONAL|OK';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
  else if(action==='prune UA'){out='PRUNED 1';phase='OFF';}
  else if(action==='stop'){out='STOP_REQUESTED';phase='OFF';}
@@ -144,9 +145,10 @@ assert.equal(missingCountry.elements.long.disabled,true);assert.ok(!missingCount
 console.log('Country-only auto selection, migration and missing country checks passed');
 
 let discovery=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5');
-discovery.elements.tools.onclick();discovery.elements.tabPersonal.onclick();
+discovery.elements.server.onclick();discovery.elements.tabSavedServers.onclick();assert.equal(discovery.elements.publicServersView.hidden,true);assert.equal(discovery.elements.savedServersView.hidden,false);
 discovery.elements.discoverSearch.onclick();discovery.step(500);assert.ok(discovery.calls.includes('discover-search'));assert.equal(discovery.elements.discoverRows.children.length,1);
 discovery.elements.discoverRows.children[0].onclick();discovery.step(500);assert.ok(discovery.calls.includes('discover-add '+('a'.repeat(64))));assert.match(discovery.elements.personalSummary.textContent,/1 серверов/);
+let del=discovery.elements.personalRows.children[0].children[1];del.onclick();assert.equal(del.textContent,'Подтвердить');assert.ok(!discovery.calls.includes('personal-delete '+('a'.repeat(64))));del.onclick();discovery.step(500);assert.ok(discovery.calls.includes('personal-delete '+('a'.repeat(64))));assert.match(discovery.elements.personalSummary.textContent,/0 серверов/);discovery.elements.tabPublicServers.onclick();assert.equal(discovery.elements.savedServersView.hidden,true);assert.equal(discovery.elements.publicServersView.hidden,false);
 let check=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5');
 check.step(2000);assert.ok(check.calls.includes('scan ZZ personal'));check.step(2000);check.step(2000);assert.equal(check.calls.filter(x=>x==='scan ZZ personal').length,1);
 let connectedCheck=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');

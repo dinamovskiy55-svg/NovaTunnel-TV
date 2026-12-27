@@ -27,3 +27,5 @@ No kill switch, DNS/IPv6 enforcement or app exclusions. Direct traffic may occur
 0.9.12: choose a country and connect. Bounded automatic candidate selection and same-country recovery; no automatic different-country or WARP-only fallback. Optional manual list in diagnostics. Update backend to 0.9.12 while disconnected.
 
 0.9.13: personal server manager, separate scheduled public discovery feed, append selected entries, last check status, sequential personal startup check when offline without speed tests; connect has priority. No automatic deletion. Update backend to 0.9.13 while disconnected.
+
+0.9.14: two tabs in the country selector, application catalog and saved/search servers. Individual confirmed deletion, optional pinned selection or automatic personal pool; manual import remains in settings. Update components to 0.9.14 while disconnected.
