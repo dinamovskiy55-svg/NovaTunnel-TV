@@ -29,3 +29,7 @@ func TestDeletePersonal(t *testing.T){
  if !deletePersonal(out,path,b.ID){t.Fatal("remove last")}
  p,ok=savedProfiles(path);if !ok||len(p)!=0{t.Fatal("empty list")}
 }
+
+func TestDiscoveryFilters(t *testing.T){
+ dir:=t.TempDir();cache:=filepath.Join(dir,"cache");personal:=filepath.Join(dir,"personal");health:=filepath.Join(dir,"health");a,_:=parse("vless://11111111-2222-4333-8444-555555555555@example.com:443?security=tls&type=tcp#🇺🇦");b,_:=parse("vless://11111111-2222-4333-8444-555555555555@example.org:443?security=tls&type=tcp#🇩🇪");raw,_:=json.Marshal([]Profile{a,b});os.WriteFile(cache,raw,0600);if !listDiscovery(cache,personal,health,0,"UA","ALL","STABLE")||!listDiscovery(cache,personal,health,0,"DE","OK","LATENCY"){t.Fatal("valid filter")};if listDiscovery(cache,personal,health,0,"../","ALL","STABLE"){t.Fatal("invalid country accepted")}
+}
