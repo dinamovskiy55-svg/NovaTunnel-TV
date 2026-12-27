@@ -197,7 +197,7 @@ console.log('Recovered stale power session returns to manual connect');
 let stats=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
 stats.elements.openStats.onclick();assert.equal(stats.elements.statsPanel.hidden,false);assert.equal(stats.elements.toolsPanel.hidden,true);
 assert.match(stats.elements.statsExit.textContent,/Украина.*203.0.113.1/);
-stats.step(1000);stats.setTraffic('TRAFFIC|14000000|1500000');stats.step(1000);
+stats.step(0);stats.step(1000);stats.setTraffic('TRAFFIC|14000000|1500000');stats.step(1000);
 assert.notEqual(stats.elements.statsAverage.textContent,'—');assert.ok(stats.elements.statsGraphDown.attrs.d);
 stats.elements.measureUpload.onclick();stats.step();assert.ok(stats.calls.includes('net-test upload'));assert.equal(stats.elements.uploadMetric.textContent,'25.6 Мбит/с');
 stats.elements.measureLatency.onclick();stats.step();assert.ok(stats.calls.includes('net-test latency'));assert.equal(stats.elements.latencyMetric.textContent,'180 мс');assert.match(stats.elements.latencyMeta.textContent,/3\/3/);
