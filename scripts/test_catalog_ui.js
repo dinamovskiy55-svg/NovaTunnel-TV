@@ -34,7 +34,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action==='health ZZ'){out='HEALTH|ZZ|0|0|0|1\nROW|0123456789|NEW|0|0|0';}
  else if(action==='health UA'){out='HEALTH|UA|1|1|1|1\nROW|0123456789|OK|120|3|3|3|4\nROW|012345678c|PARTIAL|400|2|6\nROW|012345678a|NEW|0|0|0\nROW|012345678b|FAIL|0|0|6\nQUICK|012345678a|1|85|3|3\nRATE|012345678a|800';}
  else if(action==='scan ZZ personal'){out='SCANNING ZZ 0 1';phase='OFF';}
- else if(action==='discover-search'||action==='discover-list 0'){out='DISCOVERY|OK\nDISCOVERYPAGE|0|1|1\nDISCOVERYROW|'+('a'.repeat(64))+'|DE|vless|NEW|0|0';}
+ else if(action==='discover-search'||action==='discover-list 0'||action.indexOf('discover-list 0 ')===0){out='DISCOVERY|OK\nDISCOVERYCOUNTRY|DE|1\nDISCOVERYPAGE|0|1|1\nDISCOVERYROW|'+('a'.repeat(64))+'|DE|vless|NEW|0|0';}
  else if(action==='discover-add '+('a'.repeat(64))){out='DISCOVERY|ADDED';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5\nPERSONALROW|'+('a'.repeat(64))+'|DE|vless|NEW|0|0';}
  else if(action==='personal-delete '+('a'.repeat(64))){out='PERSONAL|OK';listing='00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='scan UA'){out='SCANNING UA 0 3';phase='OFF';}
@@ -154,3 +154,6 @@ check.step(2000);assert.ok(check.calls.includes('scan ZZ personal'));check.step(
 let connectedCheck=scenario('00|0\nDISCOVERY|1\nPERSONAL|1\nPRIVATE|1\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
 connectedCheck.step(2000);assert.ok(!connectedCheck.calls.includes('scan ZZ personal'));
 console.log('Discovery and personal startup check tests passed');
+
+// Returning to foreground must request status, never stop/start the active tunnel.
+let recovery=scenario("00|0\nUA|5","ON_IPV4 U32 DE FRA 104.28.1.1 00");recovery.visibility(true);let n=recovery.calls.length;recovery.step(20000);assert.equal(recovery.calls.length,n);recovery.visibility(false);assert.equal(recovery.calls[recovery.calls.length-1],"status");assert.equal(recovery.elements.state.textContent,"Подключено");assert.ok(!recovery.calls.includes("stop"));
