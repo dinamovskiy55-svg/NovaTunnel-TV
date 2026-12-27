@@ -608,7 +608,7 @@ function spatialNext(buttons,current,key){
   var dx=(q.left+q.right)/2-ax,dy=(q.top+q.bottom)/2-ay,forward=(horizontal?dx:dy)*sign;
   if(forward<=3)return;
   var side=Math.abs(horizontal?dy:dx),overlap=horizontal?Math.min(a.bottom,q.bottom)-Math.max(a.top,q.top):Math.min(a.right,q.right)-Math.max(a.left,q.left);
-  var value=forward+side*(overlap>0?0.35:2.5)+(overlap>0?0:60);
+  // An element underneath a wide button is not a right/left neighbor.\n  var fullyAhead=horizontal?(sign>0?q.left>=a.right-4:q.right<=a.left+4):(sign>0?q.top>=a.bottom-4:q.bottom<=a.top+4);\n  if(overlap<=0&&!fullyAhead)return;\n  var value=forward+side*(overlap>0?0.35:2.5)+(overlap>0?0:60);
   if(value<score){score=value;best=b}
  });return best
 }
