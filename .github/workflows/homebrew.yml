@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful 0.9.15 build run ID"
+        description: "Successful 0.9.16 build run ID"
         required: true
         default: ""
 permissions:
@@ -26,7 +26,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
       APPROVED_SHA: ${{ github.sha }}
-      VERSION: '0.9.15'
+      VERSION: '0.9.16'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,7 +67,7 @@ jobs:
               fi
             done
             gh release upload homebrew discovery.txt icon.png apps.json --clobber
-            gh release edit homebrew --notes "NovaTunnel TV 0.9.15 Alpha. Existing installations: update in Homebrew, press Stop to recover any abandoned session, then press Update components. Optional live TUN throughput with automatic bit/kbit/Mbit units, adaptive 500–2000 ms sampling, switch under Performance; manual speed tests retained. Startup remote buttons or Magic Remote pointer choice retained. Backend 0.9.15 required; update while disconnected. Automatic power-off/standby requests use the normal VPN stop path and close only NovaTunnel after successful cleanup. Power event support varies by TV; hard power loss or fast suspend may prevent immediate cleanup. Lower traffic polling overhead and streaming catalog parsing; tunnel watchdog unchanged. Legacy webOS modal fix and incremental upgrades retained. Choose a country and connect; automatic bounded selection and same-country recovery. Optional manual server list moved to diagnostics. Mixed server scan retained. Two tabs in country selection: application catalog and saved/search servers. Individual confirmed deletion of personal profiles, optional pinned selection, startup checks; no automatic deletion. Recovery refuses to remove active routes or processes. Fresh installations: install from Homebrew, open NovaTunnel and press Install VPN. Keep your existing identity and previous IPK. Rooted ARM64 or experimental ARMv7 webOS with LAN or experimental Wi-Fi. ARMv7 and webOS 3.9 are not hardware-tested; compatibility is not guaranteed. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
+            gh release edit homebrew --notes "NovaTunnel TV 0.9.16 Alpha. Unified checks: Cloudflare exit proof and two independent HTTPS providers (Google/Mozilla, Microsoft fallback), detailed health reasons and selection-failure feedback after a confirmed alternate TUN. Existing installations: update in Homebrew, press Stop to recover any abandoned session, then press Update components. Optional live TUN throughput with automatic bit/kbit/Mbit units, adaptive 500–2000 ms sampling, switch under Performance; manual speed tests retained. Startup remote buttons or Magic Remote pointer choice retained. Backend 0.9.16 required; update while disconnected. Automatic power-off/standby requests use the normal VPN stop path and close only NovaTunnel after successful cleanup. Power event support varies by TV; hard power loss or fast suspend may prevent immediate cleanup. Lower traffic polling overhead and streaming catalog parsing; tunnel watchdog unchanged. Legacy webOS modal fix and incremental upgrades retained. Choose a country and connect; automatic bounded selection and same-country recovery. Optional manual server list moved to diagnostics. Mixed server scan retained. Two tabs in country selection: application catalog and saved/search servers. Individual confirmed deletion of personal profiles, optional pinned selection, startup checks; no automatic deletion. Recovery refuses to remove active routes or processes. Fresh installations: install from Homebrew, open NovaTunnel and press Install VPN. Keep your existing identity and previous IPK. Rooted ARM64 or experimental ARMv7 webOS with LAN or experimental Wi-Fi. ARMv7 and webOS 3.9 are not hardware-tested; compatibility is not guaranteed. No kill switch; IPv6, DNS and reconnect traffic may bypass VPN. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           else
             gh release create homebrew "$IPK" "$ZIP" "$ZIP.sha256" discovery.txt icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — Homebrew Channel" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/homebrew/apps.json"
           fi
