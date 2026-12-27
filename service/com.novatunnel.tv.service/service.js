@@ -8,7 +8,7 @@ var probe=path.join(__dirname,'setup_probe.sh');
 function allowed(a){
  if(typeof a!=='string'||a.length>16432||/[\r\n]/.test(a))return false;
  return /^(catalog|status|stop|traffic|diagnostics|history|next|refresh-list|refresh-live|refresh-live-status|subscription-status|personal-clear|discover-search)$/.test(a)||
- /^(start-long (?:00|[A-Z]{2})(?: [a-f0-9]{10})?|health [A-Z]{2}(?: [0-9]{1,5})?|scan [A-Z]{2}(?: personal| discovery)?|prune [A-Z]{2}|speed (?:quick|full)|discover-list [0-9]{1,3}(?: (?:ALL|[A-Z]{2}) (?:ALL|OK) (?:COUNTRY|QUALITY|LATENCY))?|(?:discover-add|personal-delete) [a-f0-9]{64})$/.test(a)||
+ /^(start-long (?:00|[A-Z]{2})(?: [a-f0-9]{10})?|health [A-Z]{2}(?: [0-9]{1,5})?|scan [A-Z]{2}(?: personal| discovery)?|prune [A-Z]{2}|speed (?:quick|full)|net-test (?:latency|upload)|discover-list [0-9]{1,3}(?: (?:ALL|[A-Z]{2}) (?:ALL|OK) (?:COUNTRY|QUALITY|LATENCY))?|(?:discover-add|personal-delete) [a-f0-9]{64})$/.test(a)||
  /^personal-import [0-9a-f]{2,16384}$/.test(a)||/^subscription-request [0-9a-f]{2,4096}$/.test(a);
 }
 service.register('request',function(message){
@@ -21,7 +21,7 @@ service.register('request',function(message){
  if(typeof process.getuid!=='function'||process.getuid()!==0){respond({returnValue:false,notExecuted:true,errorText:'NovaTunnel service is not elevated'});return;}
  if(running){respond({returnValue:false,notExecuted:true,errorText:'NovaTunnel service busy'});return;}
  var args=(a==='catalog'||a==='status'||a==='stop')?[probe,a]:[controller].concat(a.split(' '));
- var timeout=a==='discover-search'?20000:a.indexOf('speed ')===0?23000:12000;
+ var timeout=a==='discover-search'?20000:(a.indexOf('speed ')===0||a.indexOf('net-test ')===0)?23000:12000;
  running=true;
  try{
   cp.execFile('/bin/sh',args,{timeout:timeout,maxBuffer:524288,env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',HOME:'/'}},function(err,stdout){
