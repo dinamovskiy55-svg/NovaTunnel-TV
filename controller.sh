@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.15: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.16: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,11 +66,11 @@ read_status() {
 }
 case "${1:-status}" in
 version)
-  echo 0.9.15
+  echo 0.9.16
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.15'
+  echo 'BACKEND|0.9.16'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -146,7 +146,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.15\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.16\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -684,6 +684,7 @@ if [ "$1" = scan-worker ]; then
   TRACE=https://www.cloudflare.com/cdn-cgi/trace
   GOOGLE=https://connectivitycheck.gstatic.com/generate_204
   MOZILLA=https://detectportal.firefox.com/success.txt
+  MICROSOFT=https://www.msftconnecttest.com/connecttest.txt
   # Each request uses the explicit SOCKS chain and normal certificate validation.
   # No redirect, no cached page, bounded response size and timeout.
   fetch_probe() {
@@ -715,14 +716,30 @@ if [ "$1" = scan-worker ]; then
     M=$(fetch_probe "$1" "$MOZILLA") || return 1
     read_probe "$M" && [ "$CODE" = 200 ] && [ "$(printf '%s\n' "$M" | sed '$d' | tr -d '\r\n')" = success ]
   }
-  # Negative results require a healthy reference path to all three endpoints.
+  microsoft_probe() {
+    M=$(fetch_probe "$1" "$MICROSOFT") || return 1
+    read_probe "$M" && [ "$CODE" = 200 ] && [ "$(printf '%s\n' "$M" | sed '$d' | tr -d '\r\n')" = 'Microsoft Connect Test' ]
+  }
+  # Two distinct HTTPS providers must succeed. Microsoft can replace one
+  # failing primary provider, but never counts twice. Logical checks: 2.
+  web_probes() {
+    WEB_COUNT=0; WEB_TIMES=""
+    check_stop
+    if google_probe "$1"; then WEB_COUNT=$((WEB_COUNT+1)); WEB_TIMES="$WEB_TIMES $LATENCY"; fi
+    check_stop
+    if mozilla_probe "$1"; then WEB_COUNT=$((WEB_COUNT+1)); WEB_TIMES="$WEB_TIMES $LATENCY"; fi
+    if [ "$WEB_COUNT" -lt 2 ]; then
+      check_stop
+      if microsoft_probe "$1"; then WEB_COUNT=$((WEB_COUNT+1)); WEB_TIMES="$WEB_TIMES $LATENCY"; fi
+    fi
+    return 0
+  }
+  # Negative results require a working WARP reference and two web providers.
   reference_all() {
     check_stop
     entry_probe || return 1
-    check_stop
-    google_probe 1819 || return 1
-    check_stop
-    mozilla_probe 1819
+    web_probes 1819
+    [ "$WEB_COUNT" -eq 2 ]
   }
   # With no TUN and an ordinary default route, explicit peer routes are not
   # required. Use only the same allowlisted gateway/port combinations as VPN.
@@ -782,7 +799,7 @@ if [ "$1" = scan-worker ]; then
   probe_round() {
     ROUND_GEO=0; ROUND_WEB=0
     check_stop
-    ./xray run -test -c "$C" > xray.log 2>&1 || return 1
+    ./xray run -test -c "$C" > xray.log 2>&1 || { CONFIG_ERROR=1; return 1; }
     ./xray run -c "$C" >> xray.log 2>&1 &
     X=$!
     sleep 2
@@ -792,14 +809,15 @@ if [ "$1" = scan-worker ]; then
       D=$(fetch_probe 18792 "$TRACE") || D=""
       if read_probe "$D" && [ "$CODE" = 200 ] && trace_fields "$D"; then
         add_hit
-        if [ "$PROBE_IP" != "$ENTRY" ] && [ "$PROBE_LOC" = "$WANT" ]; then ROUND_GEO=1; else GEO_MISMATCH=1; fi
+        GEO_SEEN=1
+        if [ "$PROBE_IP" = "$ENTRY" ]; then SAME_IP=1
+        elif [ "$PROBE_LOC" != "$WANT" ]; then GEO_MISMATCH=1
+        else ROUND_GEO=1; fi
       fi
-      check_stop
-      TRIES=$((TRIES+1))
-      if google_probe 18792; then add_hit; ROUND_WEB=1; fi
-      check_stop
-      TRIES=$((TRIES+1))
-      if mozilla_probe 18792; then add_hit; ROUND_WEB=1; fi
+      TRIES=$((TRIES+2))
+      web_probes 18792
+      HITS=$((HITS+WEB_COUNT)); TIMES="$TIMES $WEB_TIMES"
+      if [ "$WEB_COUNT" -eq 2 ]; then ROUND_WEB=1; fi
       if [ "$SCAN_MODE" != personal ] && [ "$SCAN_MODE" != discovery ] && [ "$SPEED_TRIED" = 0 ] && [ "$ROUND_GEO" = 1 ] && [ "$ROUND_WEB" = 1 ]; then
         check_stop
         SPEED_TRIED=1
@@ -819,7 +837,7 @@ if [ "$1" = scan-worker ]; then
   }
   classify_scan() {
     RESULT=PARTIAL
-    if [ "$LOCAL_ERROR" -eq 0 ] && { [ "$GOOD_ROUNDS" -eq 2 ] || { [ "$GOOD_ROUNDS" -eq 1 ] && [ "$HITS" -eq 3 ] && [ "$TRIES" -eq 3 ]; }; }; then
+    if [ "$LOCAL_ERROR" -eq 0 ] && [ "${GEO_MISMATCH:-0}" -eq 0 ] && [ "${SAME_IP:-0}" -eq 0 ] && { { [ "$GOOD_ROUNDS" -eq 2 ] && [ "$HITS" -eq 6 ] && [ "$TRIES" -eq 6 ]; } || { [ "$GOOD_ROUNDS" -eq 1 ] && [ "$HITS" -eq 3 ] && [ "$TRIES" -eq 3 ]; }; }; then
       RESULT=OK
     elif [ "$HITS" -eq 0 ] && [ "$TRIES" -eq 6 ] && [ "$LOCAL_ERROR" -eq 0 ] && [ "$BEFORE" = 1 ] && [ "$AFTER" = 1 ]; then
       RESULT=FAIL
@@ -844,7 +862,7 @@ if [ "$1" = scan-worker ]; then
     read -r WANT ID < "${C%.json}.meta" || die "invalid candidate"
     valid_slot "$WANT" && [ "$WANT" != 00 ] && [ "$WANT" != AA ] && [ "$WANT" != ZZ ] && { [ "$SLOT" = ZZ ] || [ "$WANT" = "$SLOT" ]; } || die "invalid candidate country"
     printf '%s\n' "$ID" | grep -Eq '^[0-9a-f]{64}$' || die "invalid candidate identifier"
-    BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; GEO_MISMATCH=0; TIMES=""
+    BEFORE=0; AFTER=0; HITS=0; TRIES=0; GOOD_ROUNDS=0; LOCAL_ERROR=0; CONFIG_ERROR=0; GEO_MISMATCH=0; SAME_IP=0; GEO_SEEN=0; TIMES=""
     RATE=0; SPEED_TRIED=0
     entry_probe || die "WARP entry lost; scan interrupted"
     probe_round || LOCAL_ERROR=1
@@ -868,9 +886,14 @@ if [ "$1" = scan-worker ]; then
     REASON=ENDPOINT
     if [ "$RESULT" = OK ]; then REASON=OK
     elif [ "$RESULT" = FAIL ]; then REASON=NO_RESPONSE
+    elif [ "$CONFIG_ERROR" = 1 ]; then REASON=CONFIG
     elif [ "$LOCAL_ERROR" = 1 ]; then REASON=LOCAL
+    elif [ "$SAME_IP" = 1 ]; then REASON=SAME_IP
     elif [ "$GEO_MISMATCH" = 1 ]; then REASON=GEO
-    elif [ "$HITS" = 0 ]; then REASON=REFERENCE; fi
+    elif [ "$HITS" = 0 ]; then REASON=REFERENCE
+    elif [ "$GEO_SEEN" = 0 ]; then REASON=NO_GEO
+    elif [ "$GOOD_ROUNDS" = 1 ]; then REASON=UNSTABLE
+    else REASON=HTTPS; fi
     check_stop
     AT=$(date +%s)
     case "$AT" in ''|*[!0-9]*) die "clock unavailable";; esac
@@ -1148,6 +1171,115 @@ switch_exit() {
   return 0
 }
 prove || { avoid_candidate; retry "global exit proof failed"; }
+# Only downgrade candidates that failed exit selection when a different
+# candidate subsequently proved the full TUN on the same connection attempt.
+# This is an observed selection failure, not a measured latency or dead server.
+if [ "$SLOT" != 00 ] && [ -n "$FAILED_IDS" ] && { [ ! -f "$BASE/health-v2.tsv" ] || [ "$(wc -c < "$BASE/health-v2.tsv")" -lt 4194304 ]; }; then
+  FEEDBACK_AT=$(date +%s)
+  case "$FEEDBACK_AT" in ''|*[!0-9]*) ;; *)
+    for FID in $(printf '%s\n' $FAILED_IDS | sort -u); do
+      if [ "$FID" != "$ID" ] && printf '%s\n' "$FID" | grep -Eq '^[0-9a-f]{64}
+# Remember only a globally proven connection. Never store relay credentials.
+if printf '%s %s\n' "$PEER" "$PORT" > "$RUN/entry-last.tmp"; then mv "$RUN/entry-last.tmp" "$BASE/entry-last" || true; fi
+rm -f "$RUN/entry-avoid"
+journal "CONNECTED $SLOT"
+BEGIN=$(uptime_s)
+case "$BEGIN" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
+if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
+NEXT=$((BEGIN+30))
+MISSES=0
+SWITCH_COUNT=0; SWITCH_WINDOW="$BEGIN"
+STANDBY_DUE=$((BEGIN+60))
+while :; do
+  check_stop
+  NOW=$(uptime_s)
+  case "$NOW" in ''|*[!0-9]*) die "monotonic clock unavailable";; esac
+  ELAPSED=$((NOW-BEGIN))
+  if [ "$LEASE" = 0 ]; then
+    N="U$ELAPSED"
+  else
+    N=$((LEASE-ELAPSED))
+    [ "$N" -gt 0 ] || break
+  fi
+  if [ -f "$RUN/next" ] && [ "$SLOT" != 00 ] && [ ! -f "$RUN/pin" ]; then
+    rm -f "$RUN/next"
+    if switch_exit; then continue; fi
+    avoid_candidate; retry "next requested"
+  fi
+  [ "$(network_path)" = "$NET" ] || retry "local network changed"
+  if ! kill -0 "$A" 2>/dev/null; then touch "$RUN/entry-avoid"; retry "Aether exited"; fi
+  if ! kill -0 "$X" 2>/dev/null; then
+    if switch_exit; then continue; fi
+    avoid_candidate; retry "Xray exited"
+  fi
+  if ! kill -0 "$H" 2>/dev/null; then retry "Hev exited"; fi
+  case "$(local_link_state)" in DOWN|NO_ROUTE) retry "local network unavailable";; esac
+  ip route get 1.1.1.1 | grep -q "dev $TUN" || die "route changed"
+  ip route get "$PEER" | grep -Eq "dev $IFACE( |$)" || retry "peer route changed"
+  if [ "$NOW" -ge "$NEXT" ]; then
+    cap_logs
+    if [ "$MISSES" -eq 0 ]; then say CHECKING; fi
+    if prove; then
+      MISSES=0
+      NEXT=$(($(uptime_s)+30))
+    else
+      check_stop
+      MISSES=$((MISSES+1))
+      if [ "$MISSES" -ge 3 ]; then
+        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:1819 --max-time 5 "$TRACE") || WITNESS=""
+        if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then touch "$RUN/entry-avoid"; retry "WARP entry unverified"; fi
+        WITNESS=$(curl -4fsS --noproxy "" --socks5-hostname 127.0.0.1:18792 --max-time 5 "$TRACE") || WITNESS=""
+        if [ "$SLOT" = 00 ]; then
+          printf '%s\n' "$WITNESS" | grep -q '^warp=on$' || retry "Xray WARP unverified"
+        else
+          WIP=$(printf '%s\n' "$WITNESS" | grep '^ip=' | head -n1 | cut -d= -f2)
+          WLOC=$(printf '%s\n' "$WITNESS" | grep '^loc=' | head -n1 | cut -d= -f2)
+          if [ -z "$WIP" ] || [ "$WIP" = "$ENTRY" ] || [ "$WLOC" != "$WANT" ]; then
+            if switch_exit; then continue; fi
+            avoid_candidate; retry "exit unverified"
+          fi
+        fi
+        retry "global TUN proof unverified"
+      fi
+      say "DEGRADED $MISSES 3"
+      NEXT=$(($(uptime_s)+5))
+    fi
+    check_stop
+  fi
+  if [ -n "$B" ] && ! kill -0 "$B" 2>/dev/null; then wait "$B" 2>/dev/null || true; B=""; fi
+  # Automatic selection does not run extra Xray probes during healthy playback.
+  if [ -n "$L" ] && ! kill -0 "$L" 2>/dev/null; then wait "$L" 2>/dev/null || true; L=""; fi
+  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ -z "$L" ] && [ -z "$B" ] && [ -f "$RUN/sub-request" ]; then
+    printf '%s\n' RUNNING > "$RUN/sub-state"
+    subscription_refresh &
+    L=$!
+  fi
+  if [ "$MISSES" -eq 0 ] && [ "$SUPERVISED" = 1 ] && [ -z "$L" ] && [ -z "$B" ] && [ -f "$RUN/live-request" ]; then
+    if optional_memory_ok 196608; then
+      printf '%s\n' RUNNING > "$RUN/live-state"
+      rm -f "$RUN/live-request"
+      live_refresh &
+      L=$!
+    else
+      printf '%s\n' FAILED > "$RUN/live-state"
+      rm -f "$RUN/live-request"
+      journal "LIVE_REFRESH_SKIPPED memory"
+    fi
+  fi
+  if [ "$MISSES" -eq 0 ]; then
+    SHORT="-"; if [ -n "$ID" ]; then SHORT=$(printf '%.10s' "$ID"); fi
+    say "ON_IPV4 $N ${LOC:--} ${COLO:--} ${PUB:--} $SLOT $SHORT"
+  fi
+  sleep 2
+done
+exit 0
+; then
+        printf '%s PARTIAL 0 %s 0 0 CONNECT\n' "$FID" "$FEEDBACK_AT" >> "$BASE/health-v2.tsv" || true
+      fi
+    done
+    ;;
+  esac
+fi
 record_exit
 # Remember only a globally proven connection. Never store relay credentials.
 if printf '%s %s\n' "$PEER" "$PORT" > "$RUN/entry-last.tmp"; then mv "$RUN/entry-last.tmp" "$BASE/entry-last" || true; fi
