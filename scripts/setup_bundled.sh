@@ -184,6 +184,6 @@ for f in $FILES; do [ ! -e "$BASE/$f" ] && [ ! -L "$BASE/$f" ] || die "Installat
 COMMITTING=1
 # Publish controller last: the UI cannot see an installed controller too early.
 for f in xray aether hev catalog-tool aether-masque.toml seed.json controller.sh; do mv "$W/$f" "$BASE/$f" || die "Component installation failed"; done
-[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.16' ] || die "Controller version mismatch"
+[ "$(/bin/sh "$BASE/controller.sh" version)" = '0.9.17' ] || die "Controller version mismatch"
 printf '%s\n' OFF > "$BASE/last-state"
 SUCCESS=1
