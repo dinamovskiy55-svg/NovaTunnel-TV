@@ -147,8 +147,10 @@ personal-import|personal-clear|personal-delete)
   exit 0 ;;
 diagnostics)
   printf 'Controller: 0.9.18\nArchitecture: %s\n' "$(uname -m)"
-  printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
-  printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
+  DNET=$(network_path 2>/dev/null) || DNET=""
+  if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
+  printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
+  printf 'IPv4 gateway/interface: %s\n' "${DNET:-unavailable}"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
   df -Pk "$BASE" | awk 'END{if($4 ~ /^[0-9]+$/)printf "Available storage: %.0f MiB\n",$4/1024}'
   if [ "$PUBLIC" = "$BASE/seed.json" ]; then echo "Catalog: bundled public seed"; elif [ -s "$PUBLIC" ]; then echo "Catalog: cached public list"; else echo "Catalog: unavailable"; fi
@@ -593,7 +595,9 @@ tun_ready() {
   while [ "$TR_N" -lt 4 ]; do
     check_stop
     kill -0 "$H" 2>/dev/null || return 1
-    ip link show "$TUN" >/dev/null 2>&1 && return 0
+    if ip -4 addr show dev "$TUN" 2>/dev/null | grep -Eq 'inet 198\.18\.0\.1(/| )'; then
+      if ip link show "$TUN" 2>/dev/null | grep -Eq '<([^>]*,)?UP(,|>)'; then return 0; fi
+    fi
     [ "$TR_N" -lt 3 ] || break
     sleep 1
     TR_N=$((TR_N+1))
@@ -668,7 +672,6 @@ open_entry() {
       ./aether --masque --peer "$PEER:$PORT" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" >> aether.log 2>&1 &
       A=$!
       ATTEMPT=0
-      if ! proxy_ready "$A" 071B; then ATTEMPT=3; fi
       while [ "$ATTEMPT" -lt 3 ]; do
         check_stop
         kill -0 "$A" 2>/dev/null || break
@@ -716,9 +719,6 @@ cd "$BASE" || die "controller directory unavailable"
 for f in xray aether hev; do [ -x "$BASE/$f" ] || die "$f missing"; done
 [ -s "$BASE/aether-masque.toml" ] || die "MASQUE identity missing"
 case "$(uname -m)" in aarch64|armv7l|armv7) ;; *) die "unsupported architecture";; esac
-# Go runtime soft limit, not a hard cap. Only on memory-constrained TVs.
-# Inherited by Xray and the catalog helper; default runtime on other TVs.
-if ! optional_memory_ok 262144; then GOMEMLIMIT=128MiB; export GOMEMLIMIT; fi
 [ -c /dev/net/tun ] || die "TUN missing"
 [ -x /usr/bin/nohup ] || die "nohup missing"
 if ip link show "$TUN" >/dev/null 2>&1; then die "test TUN already exists"; fi
@@ -829,8 +829,7 @@ if [ "$1" = scan-worker ]; then
         ./aether --masque --peer "$GATEWAY:$PORT" --tls-verify --bind 127.0.0.1:1819 --masque-config "$BASE/aether-masque.toml" >> aether.log 2>&1 &
         A=$!
         ATTEMPT=0
-        if ! proxy_ready "$A" 071B; then ATTEMPT=3; fi
-        while [ "$ATTEMPT" -lt 3 ]; do
+          while [ "$ATTEMPT" -lt 3 ]; do
           check_stop
           kill -0 "$A" 2>/dev/null || break
           if entry_probe; then journal "SCAN_ENTRY_OK peer=$GATEWAY port=$PORT"; return 0; fi
@@ -1352,7 +1351,6 @@ if [ "$SUPERVISED" = 1 ]; then printf '%s\n' "$BEGIN" > "$RUN/healthy-since"; fi
 NEXT=$((BEGIN+30))
 MISSES=0
 SWITCH_COUNT=0; SWITCH_WINDOW="$BEGIN"
-STANDBY_DUE=$((BEGIN+60))
 while :; do
   check_stop
   NOW=$(uptime_s)
