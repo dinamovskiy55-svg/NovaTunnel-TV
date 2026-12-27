@@ -14,7 +14,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
  if(action==='status'&&failStatus){failStatus=false;queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:false,errorText:'Timeout'})));return}
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.20');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.21');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -22,7 +22,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ'||action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.20\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.21\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -186,3 +186,8 @@ dashboard.setPhase('ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');dashboard.ste
 dashboard.disconnect();dashboard.step();assert.equal(dashboard.elements.stop.hidden,true);assert.equal(dashboard.elements.long.hidden,false);
 let scanProgress=scenario('00|0\nHEALTH|1\nUA|5');scanProgress.elements.browseHealth.onclick();scanProgress.step();scanProgress.setPhase('SCANNING UA 2 4');scanProgress.step();assert.equal(scanProgress.elements.scanProgress.hidden,false);assert.equal(scanProgress.elements.scanProgressFill.style.width,'50%');scanProgress.setPhase('OFF');scanProgress.step();assert.equal(scanProgress.elements.scanProgress.hidden,true);
 console.log('TV dashboard, single primary action, saved mode, shortcuts and real progress tests passed');
+
+let power=scenario('00|0\nUA|5','POWER_RECOVERED','OFF',false,false,{'nova-automation':'{"connect":true}'});
+assert.equal(power.elements.state.textContent,'Отключено');assert.equal(power.elements.long.disabled,false);assert.equal(power.elements.stop.hidden,true);assert.ok(!power.calls.some(x=>x.startsWith('start-long')));
+power.setPhase('OFF');power.step();assert.ok(!power.calls.some(x=>x.startsWith('start-long')));
+console.log('Recovered stale power session returns to manual connect');
