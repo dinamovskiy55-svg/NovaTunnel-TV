@@ -65,6 +65,8 @@ stat(){ echo 0:700; }
 ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
 """
             mocks=mocks.replace("echo aarch64","echo "+arch)
+            if mode=="movefail":
+                mocks += '\nmv(){ case "$2" in */base/aether) case "$1" in */.upgrade.*/aether) if [ ! -f "$BASE/.move-failed" ]; then touch "$BASE/.move-failed"; return 1; fi;; esac;; esac; command mv "$@"; }\n'
             if mode=="route":
                 mocks=mocks.replace("return 0; }","echo '0.0.0.0/1 dev novatvtest'; return 0; }")
             shell=shell.replace("export PATH","export PATH\n"+mocks)
@@ -104,6 +106,7 @@ ip(){ if [ "$1" = link ]; then return 1; fi; return 0; }
     def test_active_session(self): self.run_case("busy")
     def test_existing_route(self): self.run_case("route")
     def test_rollback(self): self.run_case("rollback")
+    def test_partial_move_rollback(self): self.run_case("movefail")
 
 if __name__=="__main__":
     unittest.main()

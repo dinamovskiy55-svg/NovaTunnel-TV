@@ -35,6 +35,8 @@ cleanup(){
     for f in $UPDATE_FILES; do
       if [ "$f" = seed.json ] && [ ! -f "$B/$f" ]; then
         rm -f "$BASE/$f" || FAILED=1
+      elif [ "$B/$f" -ef "$BASE/$f" ]; then
+        : # This file was not replaced yet.
       else
         rm -f "$W/$f" && ln "$B/$f" "$W/$f" && mv -f "$W/$f" "$BASE/$f" || FAILED=1
       fi
