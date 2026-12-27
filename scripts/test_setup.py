@@ -19,7 +19,7 @@ class SetupTest(unittest.TestCase):
             root = pathlib.Path(d)
             base, src, files = (root/x for x in ("base","bundle","fixtures"))
             src.mkdir(); files.mkdir()
-            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.9.5;; status) echo OFF;; catalog) echo BACKEND\\|0.9.5;; esac\n")
+            (src/"controller.sh").write_text("#!/bin/sh\ncase \"$1\" in version) echo 0.9.9;; status) echo OFF;; catalog) echo BACKEND\\|0.9.9;; esac\n")
             (src/"catalog-tool").write_text("#!/bin/sh\nexit 0\n")
             (src/"catalog-tool-armv7").write_text("#!/bin/sh\nexit 0\n")
             (src/"seed.json").write_text("[]")

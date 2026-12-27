@@ -151,7 +151,24 @@ func subscriptionProfiles(raw []byte)([]Profile,bool){
 }
 func fail(){fmt.Fprintln(os.Stderr,"catalog operation failed");os.Exit(1)}
 func readCapped(path string,limit int64)([]byte,error){f,e:=os.Open(path);if e!=nil{return nil,e};defer f.Close();b,e:=io.ReadAll(io.LimitReader(f,limit+1));if e!=nil{return nil,e};if int64(len(b))>limit{return nil,fmt.Errorf("file exceeds cap")};return b,nil}
-func read(path string)[]Profile{b,e:=readCapped(path,32*1024*1024);if e!=nil{fail()};var p []Profile;if json.Unmarshal(b,&p)!=nil{fail()};return p}
+// Decode one profile at a time instead of retaining the entire raw JSON file.
+const catalogCap int64 = 32*1024*1024
+func walkProfiles(path string, visit func(Profile)) error {
+ f,e:=os.Open(path);if e!=nil{return e};defer f.Close()
+ st,e:=f.Stat();if e!=nil{return e};if st.Size()>catalogCap{return fmt.Errorf("catalog exceeds cap")}
+ r:=&io.LimitedReader{R:f,N:catalogCap+1};dec:=json.NewDecoder(r)
+ tok,e:=dec.Token();if e!=nil{return e}
+ if tok!=nil {
+  if tok!=json.Delim('['){return fmt.Errorf("catalog is not an array")}
+  for dec.More(){var x Profile;if e=dec.Decode(&x);e!=nil{return e};visit(x)}
+  tok,e=dec.Token();if e!=nil{return e};if tok!=json.Delim(']'){return fmt.Errorf("invalid catalog end")}
+ }
+ var extra any
+ if e=dec.Decode(&extra);e!=io.EOF{return fmt.Errorf("invalid trailing catalog data")}
+ if r.N<=0{return fmt.Errorf("catalog exceeds cap")}
+ return nil
+}
+func read(path string)[]Profile{var p []Profile;if e:=walkProfiles(path,func(x Profile){p=append(p,x)});e!=nil{fail()};return p}
 func write(path string,b []byte){if os.WriteFile(path,b,0600)!=nil{fail()}}
 func main(){
  if len(os.Args)<3{fail()};a:=os.Args
@@ -170,7 +187,7 @@ func main(){
  for s.Scan(){if x,ok:=parse(s.Text());ok&&!seen[x.ID]{seen[x.ID]=true;p=append(p,x);if len(p)>=20000{break}}}
  if s.Err()!=nil||len(p)==0{fail()};b,e:=json.Marshal(p);if e!=nil||len(b)>maxBytes{fail()};write(a[3],b);fmt.Println(len(p))
  case "list":
- p:=read(a[2]);m:=map[string]int{};for _,x:=range p{m[x.Country]++};keys:=[]string{};for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("%s|%d\n",k,m[k])}
+ m:=map[string]int{};if e:=walkProfiles(a[2],func(x Profile){m[x.Country]++});e!=nil{fail()};keys:=[]string{};for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("%s|%d\n",k,m[k])}
  case "health","scan-prepare","scan-plan","scan-page","prune":
  healthCommand(a)
  case "standby-config":
@@ -179,7 +196,7 @@ func main(){
  if len(a)!=3{fail()};b,e:=json.Marshal(configFor(nil,a[2]));if e!=nil{fail()};write(filepath.Join(a[2],"candidate-0.json"),b)
  case "prepare":
  if len(a)!=7||!cc.MatchString(a[3])||allowed(a[3],"00","AA"){fail()}
- p:=read(a[2]);picked,ok:=pickManual(p,a[3],a[6]);if !ok{fail()};writeCandidates([]Profile{picked},a[4])
+ var picked Profile;n:=0;if e:=walkProfiles(a[2],func(x Profile){if p,ok:=pickManual([]Profile{x},a[3],a[6]);ok{picked=p;n++}});e!=nil||n!=1{fail()};writeCandidates([]Profile{picked},a[4])
 
  default:fail()
  }

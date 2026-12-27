@@ -23,3 +23,5 @@ Read INSTALL-RU.md or INSTALL-EN.md. Do not use the legacy SSH backend installer
 0.9.7: live inbound/outbound TUN throughput on the dashboard, computed from cumulative byte deltas and elapsed time (about 2 seconds, 10 seconds in economy mode). No active downloads. Pauses when dashboard/performance view is hidden; last manual speed test is shown separately. Backend 0.9.5 retained.
 
 0.9.8: optional live traffic display (on by default), switch in Performance settings, preference saved. Samples ~500 ms normally, ~2 s in economy mode, light smoothing, no invented idle activity. Disabled means no automatic traffic polls; manual speed tests remain available. Backend 0.9.5 retained.
+
+0.9.9: lower-overhead shell traffic readings, adaptive foreground sampling according to bridge latency (500–2000 ms), reduced UI-only polling when hidden, streaming catalog decoding/list/manual selection. VPN watchdog and data-plane settings unchanged. Update bundled backend to 0.9.9 while disconnected. Hardware performance gains still need measurement.

@@ -4,14 +4,14 @@ const html=fs.readFileSync('app/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 assert.doesNotMatch(html,/id="(?:start|refresh)"|Тест ·|Короткий тест/);
 function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,storage={},startupMode='remote'){
- const elements={},calls=[],queue=[];let tick,keyHandler,phase=status,listing=initial,now=1700000000000,traffic='TRAFFIC|12000000|1000000';
+ const elements={},calls=[],queue=[];let tick,keyHandler,visibilityHandler,phase=status,listing=initial,now=1700000000000,traffic='TRAFFIC|12000000|1000000';
  function element(){return {disabled:false,hidden:false,children:[],_text:'',get textContent(){return this._text},set textContent(v){this._text=v;this.children=[]},value:'',focus(){doc.activeElement=this},scrollIntoView(){},querySelector(){return null},querySelectorAll(){return []},appendChild(x){this.children.push(x)},setAttribute(){}}}
- const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn},createElement:element};
+ const doc={body:{className:''},activeElement:null,getElementById(id){if(!elements[id]){let el=element();let tag=html.match(new RegExp('<[^>]*id="'+id+'"[^>]*>'));el.hidden=!!(tag&&/\shidden(?:\s|>|=)/.test(tag[0]));el.disabled=!!(tag&&/\sdisabled(?:\s|>|=)/.test(tag[0]));elements[id]=el}return elements[id]},addEventListener(name,fn){if(name==='keydown')keyHandler=fn;if(name==='visibilitychange')visibilityHandler=fn},createElement:element};
  function Bridge(){this.call=(uri,payload)=>{
  if(uri==='luna://com.webos.applicationManager/launch'){calls.push('launch '+JSON.parse(payload).id);queue.push(()=>this.onservicecallback(JSON.stringify({returnValue:true})));return}
  const cmd=JSON.parse(payload).command;const action=cmd==='__BUNDLED_UPGRADE_COMMAND__'?'upgrade-bundled':cmd==='__BUNDLED_SETUP_COMMAND__'?'setup-bundled':cmd==='__CATALOG_COMMAND__'?'catalog':cmd==='__STATUS_COMMAND__'?'status':cmd==='__STOP_COMMAND__'?'stop':cmd.split('controller.sh ')[1];calls.push(action);
  let out;
- if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.5');
+ if(action==='catalog')out=fresh?'SETUP|1':listing+(legacy?'':'\nBACKEND|0.9.9');
  else if(action==='setup-bundled'){out='INSTALLING CHECK';phase='INSTALLING WARP';}
 
  else if(action==='upgrade-bundled'){legacy=false;out='UPGRADE_OK';}
@@ -19,7 +19,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  else if(action.indexOf('personal-import ')===0){out='PERSONAL|OK';listing='00|0\nHEALTH|1\nPERSONAL|1\nPRIVATE|1\nUA|5';}
  else if(action==='personal-clear'){out='PERSONAL|OK';listing='00|0\nPERSONAL|1\nPRIVATE|0\nUA|5';}
  else if(action==='start-long ZZ 0123456789'){out='STARTING';phase='ON_IPV4 U32 UA KBP 203.0.113.1 ZZ 0123456789';}
- else if(action==='diagnostics'){out='Controller: 0.9.5\nAvailable RAM: 384 MiB';}
+ else if(action==='diagnostics'){out='Controller: 0.9.9\nAvailable RAM: 384 MiB';}
  else if(action.indexOf('subscription-request ')===0){out='SUB|QUEUED';}
  else if(action==='subscription-status'){out='SUB|OK';listing='00|0\nPERSONAL|1\nSUBSCRIPTIONS|1\nPRIVATE|2\nUA|5';}
  else if(action==='refresh-live'){out='LIVE|QUEUED';}
@@ -43,7 +43,7 @@ function scenario(initial,status='OFF',result='OFF',legacy=false,fresh=false,sto
  vm.runInNewContext(script,ctx);
  function drain(){let limit=30;while(queue.length&&limit--)queue.shift()();assert.ok(limit>0,'unexpected refresh loop')}
  if(startupMode){elements[startupMode==='pointer'?'modePointer':'modeRemote'].onclick();drain();}
- return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v}};
+ return {calls,elements,doc,key(code){let prevented=false;keyHandler({keyCode:code,preventDefault(){prevented=true}});drain();return prevented},chooseMode(mode){elements[mode==='pointer'?'modePointer':'modeRemote'].onclick();drain()},connect(){elements.long.onclick();drain()},disconnect(){elements.stop.onclick();drain()},step(ms=2000){now+=ms;tick();drain()},setTraffic(v){traffic=v},click(){elements.catalog.onclick();drain()},setPhase(v){phase=v},visibility(v){doc.hidden=v;visibilityHandler();drain()}};
 }
 let s=scenario('00|0');assert.deepEqual(s.calls,['catalog','status','refresh-list']);s.step();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
 s=scenario('00|0\nUA|5');assert.deepEqual(s.calls,['catalog','status']);s.click();assert.equal(s.calls.filter(x=>x==='refresh-list').length,1);s.step();assert.match(s.elements.serverNote.textContent,/конфигураций: 9/);
@@ -110,3 +110,9 @@ fast.elements.tools.onclick();fast.elements.tabPerformance.onclick();fast.elemen
 let disabled=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789','OFF',false,false,{'nova-automation':'{"liveTraffic":false}'});
 assert.equal(disabled.elements.liveTraffic.hidden,true);disabled.step(2000);disabled.elements.tools.onclick();disabled.elements.tabPerformance.onclick();disabled.step(2000);assert.ok(!disabled.calls.includes('traffic'));disabled.elements.measureQuick.onclick();disabled.step();assert.ok(disabled.calls.includes('speed quick'));assert.equal(disabled.elements.speedMetric.textContent,'10.0 Мбит/с');
 console.log('Live traffic toggle, half-second cadence, smoothing, persistence and manual test checks passed');
+
+let hidden=scenario('00|0\nUA|5','ON_IPV4 U32 UA KBP 203.0.113.1 UA 0123456789');
+hidden.step(500);hidden.visibility(true);let trafficBefore=hidden.calls.filter(x=>x==='traffic').length,statusBefore=hidden.calls.filter(x=>x==='status').length;
+hidden.step(2000);hidden.step(2000);assert.equal(hidden.calls.filter(x=>x==='traffic').length,trafficBefore);assert.equal(hidden.calls.filter(x=>x==='status').length,statusBefore);
+hidden.visibility(false);hidden.step(500);assert.ok(hidden.calls.filter(x=>x==='traffic').length>trafficBefore);assert.ok(hidden.calls.filter(x=>x==='status').length>statusBefore);
+console.log('Background UI polling throttles, resumes without VPN restart');

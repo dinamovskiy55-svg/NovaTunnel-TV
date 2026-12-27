@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.5: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.9: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no firewall/DNS/IPv6 changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -47,13 +47,30 @@ local_link_state() {
   if [ -r "/sys/class/net/$DEV/carrier" ]; then read -r CARRIER < "/sys/class/net/$DEV/carrier" 2>/dev/null || CARRIER=""; fi
   if [ "$CARRIER" = 0 ]; then echo DOWN; else echo READY; fi
 }
+# Shared read-only status path. Preserve the existing worker liveness guard.
+read_status() {
+  STATUS=OFF
+  if [ -d "$RUN" ]; then
+    if [ -f "$RUN/pid" ]; then
+      PID=""
+      read -r PID < "$RUN/pid" 2>/dev/null || true
+      case "$PID" in ''|*[!0-9]*) STATUS="ERROR: invalid worker state"; return;; esac
+      if ! kill -0 "$PID" 2>/dev/null; then STATUS="ERROR: worker stopped; inspect routes before restart"; return; fi
+    fi
+    if [ -f "$RUN/stop" ]; then STATUS=STOP_REQUESTED
+    elif [ -f "$RUN/state" ]; then STATUS=""; read -r STATUS < "$RUN/state" 2>/dev/null || true; [ -n "$STATUS" ] || STATUS=STARTING
+    else STATUS=STARTING; fi
+  elif [ -f "$BASE/last-state" ]; then
+    STATUS=""; read -r STATUS < "$BASE/last-state" 2>/dev/null || true; [ -n "$STATUS" ] || STATUS="ERROR: unreadable worker state"
+  fi
+}
 case "${1:-status}" in
 version)
-  echo 0.9.5
+  echo 0.9.9
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.5'
+  echo 'BACKEND|0.9.9'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -85,7 +102,7 @@ personal-import|personal-clear)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.5\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.9\nArchitecture: %s\n' "$(uname -m)"
   printf 'LAN/Wi-Fi state: %s\n' "$(local_link_state)"
   printf 'IPv4 gateway/interface: %s\n' "$(network_path 2>/dev/null || echo unavailable)"
   awk '$1=="MemAvailable:" && $2 ~ /^[0-9]+$/ {printf "Available RAM: %.0f MiB\n",$2/1024}' /proc/meminfo
@@ -258,23 +275,17 @@ speed)
   printf 'SPEED|%s|%s|%s|%s\n' "$KEY" "$RATE" "$STREAMS" "$((STREAMS*BYTES/1000000))"
   exit 0 ;;
 traffic)
-  S=$(/bin/sh "$SELF" status)
-  case "$S" in ON_IPV4\ *) ;; *) echo 'TRAFFIC_ERROR'; exit 0;; esac
-  RX=$(cat "/sys/class/net/$TUN/statistics/rx_bytes" 2>/dev/null) || exit 0
-  TX=$(cat "/sys/class/net/$TUN/statistics/tx_bytes" 2>/dev/null) || exit 0
+  read_status
+  case "$STATUS" in ON_IPV4\ *) ;; *) echo 'TRAFFIC_ERROR'; exit 0;; esac
+  # Shell builtins: no recursive controller launch or external cat per sample.
+  RX=""; TX=""
+  if ! read -r RX < "/sys/class/net/$TUN/statistics/rx_bytes" 2>/dev/null || ! read -r TX < "/sys/class/net/$TUN/statistics/tx_bytes" 2>/dev/null; then echo 'TRAFFIC_ERROR'; exit 0; fi
   case "$RX:$TX" in *[!0-9:]*|:*|*:) echo 'TRAFFIC_ERROR'; exit 0;; esac
-  # On a userspace TUN, RX is injected into the kernel (download).
   printf 'TRAFFIC|%s|%s\n' "$RX" "$TX"
   exit 0 ;;
 status)
-  if [ -d "$RUN" ]; then
-    if [ -f "$RUN/pid" ]; then
-      read -r PID < "$RUN/pid"
-      case "$PID" in ''|*[!0-9]*) echo "ERROR: invalid worker state"; exit 0;; esac
-      if ! kill -0 "$PID" 2>/dev/null; then echo "ERROR: worker stopped; inspect routes before restart"; exit 0; fi
-    fi
-    if [ -f "$RUN/stop" ]; then echo "STOP_REQUESTED"; elif [ -f "$RUN/state" ]; then cat "$RUN/state"; else echo "STARTING"; fi
-  elif [ -f "$BASE/last-state" ]; then cat "$BASE/last-state"; else echo "OFF"; fi
+  read_status
+  printf '%s\n' "$STATUS"
   exit 0 ;;
 stop)
   if [ -d "$RUN" ]; then touch "$RUN/stop"; echo "STOP_REQUESTED"

@@ -1,5 +1,5 @@
 package main
-import("encoding/base64";"fmt";"testing";"encoding/json";"strings")
+import("encoding/base64";"fmt";"testing";"encoding/json";"strings";"os";"path/filepath")
 func TestCountry(t *testing.T){if country("🇺🇦 Ukraine")!="UA"||country("🇷🇺 Russia")!="RU"||country("dynamic")!=""{t.Fatal("country")}}
 func TestParse(t *testing.T){
  base:="vless://11111111-2222-4333-8444-555555555555@example.com:443?security=tls&type=tcp"
@@ -43,4 +43,20 @@ func TestSubscriptionImport(t *testing.T){
   if p,ok:=subscriptionProfiles(data);!ok||len(p)!=1{t.Fatal("valid subscription rejected")}
  }
  if _,ok:=subscriptionProfiles([]byte("<html>error</html>"));ok{t.Fatal("invalid subscription accepted")}
+}
+
+func TestStreamingCatalog(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"catalog.json")
+ valid:="[{\"Country\":\"UA\",\"ID\":\"a\",\"Out\":{\"protocol\":\"vless\"}},{\"Country\":\"DE\",\"ID\":\"b\",\"Out\":{}}]"
+ if e:=os.WriteFile(path,[]byte(valid),0600);e!=nil{t.Fatal(e)}
+ var got []Profile
+ if e:=walkProfiles(path,func(x Profile){got=append(got,x)});e!=nil{t.Fatal(e)}
+ var want []Profile; if e:=json.Unmarshal([]byte(valid),&want);e!=nil{t.Fatal(e)}
+ gb,_:=json.Marshal(got);wb,_:=json.Marshal(want);if string(gb)!=string(wb){t.Fatal("stream changes profiles")}
+ for _,bad:=range []string{"{}", "[1]", "[{\"Out\":1}]", "[{}",valid+"{}",valid+"x"}{
+  if e:=os.WriteFile(path,[]byte(bad),0600);e!=nil{t.Fatal(e)}
+  if e:=walkProfiles(path,func(Profile){});e==nil{t.Fatalf("accepted %q",bad)}
+ }
+ if e:=os.Truncate(path,catalogCap+1);e!=nil{t.Fatal(e)}
+ if e:=walkProfiles(path,func(Profile){});e==nil{t.Fatal("accepted oversized catalog")}
 }

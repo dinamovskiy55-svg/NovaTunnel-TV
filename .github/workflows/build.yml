@@ -36,6 +36,7 @@ jobs:
           sh -n scripts/setup_probe.sh
           python3 scripts/test_setup.py
           python3 scripts/test_speed.py
+          python3 scripts/test_monitor.py
           python3 -m json.tool app/appinfo.json >/dev/null
       - name: Test and build country catalog helper
         run: |
@@ -61,19 +62,19 @@ jobs:
           python3 -c 'from pathlib import Path; s=Path("app/index.html").read_text(); Path("/tmp/nova-staged.js").write_text(s.split("<script>")[1].split("</script>")[0])'
           node --check /tmp/nova-staged.js
           ares-package --no-minify -o dist app
-          test -s dist/com.novatunnel.tv_0.9.8_all.ipk
-          ares-package -i dist/com.novatunnel.tv_0.9.8_all.ipk
+          test -s dist/com.novatunnel.tv_0.9.9_all.ipk
+          ares-package -i dist/com.novatunnel.tv_0.9.9_all.ipk
           cp INSTALL-RU.md INSTALL-EN.md dist/
-          (cd dist && sha256sum com.novatunnel.tv_0.9.8_all.ipk > SHA256SUMS)
-          (cd dist && zip ../NovaTunnel-TV-0.9.8-install.zip com.novatunnel.tv_0.9.8_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
+          (cd dist && sha256sum com.novatunnel.tv_0.9.9_all.ipk > SHA256SUMS)
+          (cd dist && zip ../NovaTunnel-TV-0.9.9-install.zip com.novatunnel.tv_0.9.9_all.ipk INSTALL-RU.md INSTALL-EN.md SHA256SUMS)
       - name: Upload alpha
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: NovaTunnel-TV-0.9.8-alpha
+          name: NovaTunnel-TV-0.9.9-alpha
           path: |
-            dist/com.novatunnel.tv_0.9.8_all.ipk
+            dist/com.novatunnel.tv_0.9.9_all.ipk
             dist/SHA256SUMS
-            NovaTunnel-TV-0.9.8-install.zip
+            NovaTunnel-TV-0.9.9-install.zip
           if-no-files-found: error
   prepare-release:
     needs: package
@@ -89,12 +90,12 @@ jobs:
     steps:
       - name: Prepare draft for owner review
         run: |
-          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.9.8-alpha -D bundle
-          test -s bundle/NovaTunnel-TV-0.9.8-install.zip
+          gh run download "$GITHUB_RUN_ID" -n NovaTunnel-TV-0.9.9-alpha -D bundle
+          test -s bundle/NovaTunnel-TV-0.9.9-install.zip
           cd bundle
-          sha256sum NovaTunnel-TV-0.9.8-install.zip > NovaTunnel-TV-0.9.8-install.zip.sha256
-          if gh release view v0.9.8-alpha >/dev/null 2>&1; then
+          sha256sum NovaTunnel-TV-0.9.9-install.zip > NovaTunnel-TV-0.9.9-install.zip.sha256
+          if gh release view v0.9.9-alpha >/dev/null 2>&1; then
             echo "Release already exists; not replacing it."
           else
-            gh release create v0.9.8-alpha NovaTunnel-TV-0.9.8-install.zip NovaTunnel-TV-0.9.8-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.9.8 Alpha" --notes "Public alpha: manual exit selection, one mixed server scan, personal catalogs, bounded recovery, LAN and experimental Wi-Fi; ARMv7 experimental. Read the included Russian or English installation guide. Fresh-device installer not yet hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch. Public relays are untrusted. No private identity bundled."
+            gh release create v0.9.9-alpha NovaTunnel-TV-0.9.9-install.zip NovaTunnel-TV-0.9.9-install.zip.sha256 --target "$GITHUB_SHA" --draft --prerelease --title "NovaTunnel TV 0.9.9 Alpha" --notes "Public alpha: manual exit selection, one mixed server scan, personal catalogs, bounded recovery, LAN and experimental Wi-Fi; ARMv7 experimental. Read the included Russian or English installation guide. Fresh-device installer not yet hardware-tested. IPv6 and DNS may bypass the tunnel; no kill switch. Public relays are untrusted. No private identity bundled."
           fi
