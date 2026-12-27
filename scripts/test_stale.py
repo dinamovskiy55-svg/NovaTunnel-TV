@@ -1,0 +1,79 @@
+"""Offline test of embedded Stop against legacy controller, no real routes."""
+import pathlib
+import subprocess
+import tempfile
+import unittest
+import os
+import shlex
+
+SOURCE=pathlib.Path("scripts/setup_probe.sh").read_text()
+class StaleTest(unittest.TestCase):
+    def run_case(self, mode, action="stop"):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d)
+            base=root/"base";base.mkdir(mode=0o700)
+            run=base/"run";run.mkdir()
+            (run/"pid").write_text("999999\n")
+            (run/"state").write_text("ON_IPV4 U10 DE FRA 192.0.2.1 00\n")
+            if mode=="upgrade":(run/"state").write_text("UPGRADING\n")
+            (base/"aether-masque.toml").write_text("identity")
+            (base/"personal.json").write_text("personal")
+            (base/"countries.json").write_text("catalog")
+            (base/"last-state").write_text("ERROR: stale\n")
+            controller=base/"controller.sh"
+            controller.write_text("""#!/bin/sh
+case "$1" in
+ status) if [ "$MODE" = normal ] || [ "$MODE" = reused ]; then echo 'ON_IPV4 U10 DE FRA 192.0.2.1 00'; else echo 'ERROR: worker stopped; inspect routes before restart'; fi;;
+ stop) echo STOP_REQUESTED;;
+esac
+""")
+            controller.chmod(0o700)
+            proc=root/"proc";proc.mkdir()
+            (proc/"stat").write_text("btime 200\n")
+            (proc/"1").mkdir();(proc/"1"/"stat").write_text("mock")
+            if mode=="core":
+                (proc/"22").mkdir();(proc/"22"/"exe").symlink_to(base/"xray")
+            if mode=="controller":
+                (proc/"22").mkdir();(proc/"22"/"cmdline").write_bytes(b"/bin/sh\0"+str(controller).encode()+b"\0worker\0")
+            mocks="""
+id(){ echo 0; }
+stat(){ case "$2" in '%u:%a') echo 0:700;; %Y) if [ "$MODE" = reused ]; then echo 100; else echo 300; fi;; *) return 1;; esac; }
+kill(){ [ "$MODE" = reused ] || [ "$MODE" = normal ] || [ "$MODE" = alive ]; }
+ip(){
+  case "$*" in
+    "link show") if [ "$MODE" = tun ]; then echo '3: novatvtest: <UP>'; fi;;
+    "-4 route show exact 162.159.198.1/32") if [ "$MODE" = route ]; then echo '162.159.198.1 via 192.0.2.1 dev eth0'; fi;;
+    "-4 route show exact 0.0.0.0/1") [ "$MODE" != ipfail ] || return 1;;
+    "-4 route show exact "*) ;;
+    *) echo unexpected >&2; return 1;;
+  esac
+  return 0
+}
+"""
+            shell=SOURCE.replace("/proc/",str(proc)+"/").replace("BASE=/var/lib/novatunnel-tv","BASE="+shlex.quote(str(base))).replace('RUN="$BASE/run"','RUN="$BASE/run"\n'+mocks,1)
+            p=subprocess.run(["sh","-c",shell,"sh",action],env=dict(os.environ,MODE=mode),capture_output=True,text=True,timeout=10)
+            self.assertEqual(p.returncode,0,p.stderr)
+            for name,expected in [("aether-masque.toml","identity"),("personal.json","personal"),("countries.json","catalog")]:
+                self.assertEqual((base/name).read_text(),expected)
+            recovered=action=="stop" and mode in ("dead","reused")
+            self.assertEqual(run.exists(),not recovered,p.stdout+p.stderr)
+            if recovered:
+                self.assertEqual(p.stdout.strip(),"OFF")
+                self.assertEqual((base/"last-state").read_text(),"OFF\n")
+            elif action=="status":
+                self.assertIn("worker stopped",p.stdout)
+            elif mode=="normal":
+                self.assertEqual(p.stdout.strip(),"STOP_REQUESTED")
+            else:
+                self.assertTrue(p.stdout.startswith("ERROR:"),p.stdout)
+                self.assertTrue((run/"pid").exists())
+                self.assertFalse((run/".recovery").exists())
+                self.assertEqual((base/"last-state").read_text(),"ERROR: stale\n")
+    def test_dead_legacy_worker(self):self.run_case("dead")
+    def test_reused_pid_after_reboot(self):self.run_case("reused")
+    def test_reused_pid_status_not_on(self):self.run_case("reused","status")
+    def test_normal_stop(self):self.run_case("normal")
+    def test_refuse_uncertain(self):
+        for mode in ("alive","route","tun","core","controller","ipfail","upgrade"):
+            with self.subTest(mode=mode):self.run_case(mode)
+if __name__=="__main__":unittest.main()

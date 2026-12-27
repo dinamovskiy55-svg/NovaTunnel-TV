@@ -1,5 +1,5 @@
 #!/bin/sh
-# Read-only state query for both installed and fresh TVs.
+# State query and explicit safe Stop for installed and fresh TVs.
 BASE=/var/lib/novatunnel-tv
 RUN="$BASE/run"
 if [ "$(id -u)" != 0 ]; then
@@ -8,7 +8,78 @@ fi
 if [ -L "$BASE" ]; then
   printf '%s\n' 'SETUP_ERROR: Unsafe installation directory'; exit 0
 fi
+# The installed controller may be older than this UI. Stop recovery must not
+# depend on upgrading that controller first. Never kill a process or delete
+# a system route on the basis of an old PID.
+pid_predates_boot() (
+  [ -f "$RUN/pid" ] && [ ! -L "$RUN/pid" ] || exit 1
+  MT=$(stat -c %Y "$RUN/pid" 2>/dev/null) || exit 1
+  BT=$(awk '$1=="btime"{print $2}' /proc/stat) || exit 1
+  case "$MT:$BT" in *[!0-9:]*|:*|*:) exit 1;; esac
+  [ "$MT" -gt 0 ] && [ "$BT" -gt 0 ] && [ "$MT" -lt "$BT" ]
+)
+recover_stop() (
+  fail(){ printf 'ERROR: %s\n' "$*"; exit 0; }
+  [ -d "$BASE" ] && [ ! -L "$BASE" ] || fail "unsafe recovery directory"
+  [ "$(stat -c '%u:%a' "$BASE" 2>/dev/null)" = 0:700 ] || fail "unsafe recovery directory"
+  [ -d "$RUN" ] && [ ! -L "$RUN" ] || fail "invalid worker state"
+  [ -f "$RUN/pid" ] && [ ! -L "$RUN/pid" ] || fail "worker state incomplete; inspect before restart"
+  read -r OLD_PID < "$RUN/pid" || fail "invalid worker state"
+  case "$OLD_PID" in ''|*[!0-9]*) fail "invalid worker state";; esac
+  [ "$OLD_PID" -gt 1 ] 2>/dev/null || fail "invalid worker state"
+  [ -f "$RUN/state" ] && [ ! -L "$RUN/state" ] || fail "worker state incomplete; inspect before restart"
+  OLD_STATE=$(cat "$RUN/state" 2>/dev/null) || fail "cannot read worker state"
+  case "$OLD_STATE" in INSTALLING*|UPGRADING*) fail "interrupted installation or upgrade requires inspection";; esac
+  abandoned() {
+    if ! kill -0 "$OLD_PID" 2>/dev/null; then return 0; fi
+    pid_predates_boot
+  }
+  abandoned || fail "worker may still be active; power-cycle TV before recovery"
+  # Serialize recovery while the old session lock continues to block start.
+  mkdir "$RUN/.recovery" 2>/dev/null || fail "recovery lock remains; inspect before restart"
+  LOCK="$RUN/.recovery"
+  trap '[ -z "$LOCK" ] || rmdir "$LOCK" 2>/dev/null || true' EXIT
+  trap 'exit 1' INT TERM HUP
+  [ "$(cat "$RUN/pid" 2>/dev/null)" = "$OLD_PID" ] && abandoned || fail "worker changed during recovery"
+  LINKS=$(ip link show 2>/dev/null) || fail "cannot inspect interfaces"
+  if printf '%s\n' "$LINKS" | grep -Eq '^[0-9]+: novatvtest(:|@)'; then fail "VPN interface remains; power-cycle TV before recovery"; fi
+  for ROUTE in 0.0.0.0/1 128.0.0.0/1 162.159.198.2/32 162.159.198.1/32; do
+    REMAIN=$(ip -4 route show exact "$ROUTE" 2>/dev/null) || fail "cannot inspect routes"
+    [ -z "$REMAIN" ] || fail "VPN routes remain; power-cycle TV before recovery"
+  done
+  # The worker may have died while its children survived. Check executable
+  # identity and exact controller argv; do not guess which PID to kill.
+  [ -r /proc/1/stat ] || fail "cannot inspect processes"
+  for CMD in readlink tr grep; do command -v "$CMD" >/dev/null 2>&1 || fail "cannot inspect processes"; done
+  for PROC in /proc/[0-9]*; do
+    [ -d "$PROC" ] || continue
+    EXE=$(readlink "$PROC/exe" 2>/dev/null) || EXE=""
+    case "$EXE" in "$BASE/xray"|"$BASE/aether"|"$BASE/hev"|"$BASE/catalog-tool"|"$BASE/xray (deleted)"|"$BASE/aether (deleted)"|"$BASE/hev (deleted)"|"$BASE/catalog-tool (deleted)") fail "VPN process remains; power-cycle TV before recovery";; esac
+    if [ -r "$PROC/cmdline" ] && tr '\000' '\n' < "$PROC/cmdline" 2>/dev/null | grep -Fxq "$BASE/controller.sh"; then fail "VPN controller remains; power-cycle TV before recovery"; fi
+  done
+  # Rename only the abandoned runtime directory. Keys, installed cores,
+  # catalogs, health history and backups all remain in BASE.
+  [ ! -L "$BASE/last-state" ] || fail "unsafe session state"
+  DEST=$(mktemp -d "$BASE/.recovered.XXXXXX") || fail "cannot allocate recovery directory"
+  rmdir "$DEST" || fail "cannot prepare recovery directory"
+  printf '%s\n' OFF > "$BASE/last-state" || fail "cannot reset session state"
+  mv "$RUN" "$DEST" || fail "cannot clear abandoned session"
+  LOCK=""
+  rm -rf "$DEST" || true
+  printf '%s\n' OFF
+)
 if [ -x "$BASE/controller.sh" ] && [ ! -L "$BASE/controller.sh" ]; then
+  if [ "$1" = status ] && pid_predates_boot; then
+    printf '%s\n' 'ERROR: worker stopped; inspect routes before restart'
+    exit 0
+  fi
+  if [ "$1" = stop ]; then
+    if pid_predates_boot; then recover_stop; exit 0; fi
+    CURRENT=$(/bin/sh "$BASE/controller.sh" status)
+    case "$CURRENT" in
+      'ERROR: worker stopped; inspect routes before restart'|'ERROR: invalid worker state') recover_stop; exit 0;;
+    esac
+  fi
   exec /bin/sh "$BASE/controller.sh" "$1"
 fi
 case "$1" in
