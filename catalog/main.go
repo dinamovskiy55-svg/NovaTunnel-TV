@@ -177,9 +177,9 @@ func main(){
  if a[1]=="power-watch"{if len(a)!=3{fail()};powerWatch(a[2]);return}
  switch a[1]{
  case "discovery-feed":
- if len(a)<4||len(a)>6{fail()};if !makeDiscoveryFeed(a[2],a[3:]){fail()}
+ if len(a)<4||len(a)>10{fail()};if !makeDiscoveryFeed(a[2],a[3:]){fail()}
  case "discovery-list":
- if len(a)!=6{fail()};offset,e:=strconv.Atoi(a[5]);if e!=nil||offset<0||offset>384{fail()};if !listDiscovery(a[2],a[3],a[4],offset){fail()}
+ if len(a)!=6&&len(a)!=9{fail()};offset,e:=strconv.Atoi(a[5]);if e!=nil||offset<0||offset>768{fail()};if !listDiscovery(a[2],a[3],a[4],offset,a[6:]...){fail()}
  case "discovery-add":
  if len(a)!=6||!addDiscovered(a[2],a[3],a[4],a[5]){fail()}
  case "personal-delete":
@@ -246,7 +246,7 @@ func makeDiscoveryFeed(output string,inputs []string)bool{
    line=strings.TrimSpace(line);if len(line)>16384{continue}
    x,ok:=parse(line);if !ok||allowed(x.Country,"00","AA","ZZ")||seen[x.ID]||counts[x.Country]>=8{continue}
    lines=append(lines,line);seen[x.ID]=true;counts[x.Country]++;n++
-   if n>=128||len(lines)>=384{break}
+   if n>=128||len(lines)>=768{break}
   }
  }
  if len(lines)==0{return false}
@@ -262,11 +262,12 @@ func savedProfiles(path string)([]Profile,bool){
  if _,e:=os.Stat(path);os.IsNotExist(e){return []Profile{},true}
  p:=[]Profile{};if e:=walkProfiles(path,func(x Profile){p=append(p,x)});e!=nil||len(p)>32{return nil,false};return p,true
 }
-func listDiscovery(path,personal,health string,offset int)bool{
+func listDiscovery(path,personal,health string,offset int,filters ...string)bool{
+ country,state,order:="ALL","ALL","STABLE";if len(filters)==3{country,state,order=filters[0],filters[1],filters[2]}else if len(filters)!=0{return false};if country!="ALL"&&(!cc.MatchString(country)||allowed(country,"AA","ZZ"))||!allowed(state,"ALL","OK")||!allowed(order,"STABLE","LATENCY"){return false}
  p,ok:=savedProfiles(personal);if !ok{return false};seen:=map[string]bool{}
  for _,x:=range p{seen[x.ID]=true}
- rows:=[]Profile{};if e:=walkProfiles(path,func(x Profile){if len(rows)<384&&!seen[x.ID]&&hexID.MatchString(x.ID)&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){rows=append(rows,x);seen[x.ID]=true}});e!=nil{return false}
- h:=readHealth(health);now:=timeNow();rankCandidates(rows,h,"",now)
+ rows:=[]Profile{};if e:=walkProfiles(path,func(x Profile){if len(rows)<768&&!seen[x.ID]&&hexID.MatchString(x.ID)&&cc.MatchString(x.Country)&&!allowed(x.Country,"00","AA","ZZ"){rows=append(rows,x);seen[x.ID]=true}});e!=nil{return false}
+ h:=readHealth(health);now:=timeNow();counts:=map[string]int{};for _,x:=range rows{counts[x.Country]++};keys:=[]string{};for k:=range counts{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{fmt.Printf("DISCOVERYCOUNTRY|%s|%d\n",k,counts[k])};keep:=rows[:0];for _,x:=range rows{v:=h[x.ID];if (country=="ALL"||x.Country==country)&&(state=="ALL"||(fresh(v,now)&&v.State=="OK")){keep=append(keep,x)}};rows=keep;rankHistory(rows,h,healthHistory(health,now),"",now);if order=="LATENCY"{sort.SliceStable(rows,func(i,j int)bool{a,b:=h[rows[i].ID],h[rows[j].ID];ra,rb:=healthRank(a,now),healthRank(b,now);if ra!=rb{return ra<rb};return a.MS>0&&(! (b.MS>0)||a.MS<b.MS)})}
  if offset>=len(rows){offset=0};end:=offset+12;if end>len(rows){end=len(rows)}
  fmt.Printf("DISCOVERYPAGE|%d|%d|%d\n",offset,end,len(rows))
  for _,x:=range rows[offset:end]{printDiscoveryRow("DISCOVERYROW",x,h,now)}
