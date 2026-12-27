@@ -47,7 +47,7 @@ jobs:
           python3 scripts/homebrew_feed.py bundle publish "$VERSION"
           python3 -c 'import json,pathlib; p=pathlib.Path("publish/apps.json"); x=json.loads(p.read_text()); d="Install from Homebrew, open the app and press Install VPN on compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TVs. Existing installations: stop VPN and press Update components. Includes safe recovery of abandoned sessions, automatic server selection within the selected country, one mixed server scan, personal profiles and bundled updates. The app downloads and verifies upstream cores and creates a local WARP identity. IPv6, DNS and reconnect traffic may bypass VPN."; x["packages"][0]["shortDescription"]=d; x["packages"][0]["manifest"]["appDescription"]=d; p.write_text(json.dumps(x,indent=2)+"\n")'
           cp "bundle/NovaTunnel-TV-$VERSION-install.zip" publish/
-          cp bundle/discovery.txt publish/
+          python3 -c 'from pathlib import Path; import shutil; matches=list(Path("bundle").rglob("discovery.txt")); assert len(matches)==1 and matches[0].is_file() and 0<matches[0].stat().st_size<=2097152, "Missing, ambiguous or oversized discovery artifact"; shutil.copyfile(matches[0],Path("publish/discovery.txt"))'
           test -s publish/discovery.txt
           (cd publish && sha256sum "NovaTunnel-TV-$VERSION-install.zip" > "NovaTunnel-TV-$VERSION-install.zip.sha256")
       - name: Publish UI and separate installation archive
