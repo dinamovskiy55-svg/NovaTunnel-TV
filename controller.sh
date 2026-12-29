@@ -1,5 +1,5 @@
 #!/bin/sh
-# NovaTunnel TV 0.9.36: bundled upgrades and bounded recovery and route-verified health.
+# NovaTunnel TV 0.9.37: bundled upgrades and bounded recovery and route-verified health.
 # No boot hooks, no global firewall or DNS changes, no arbitrary command inputs.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -201,11 +201,11 @@ if [ -e "$BASE/.upgrade-transaction" ] || [ -L "$BASE/.upgrade-transaction" ] ||
 fi
 case "${1:-status}" in
 version)
-  echo 0.9.36
+  echo 0.9.37
   exit 0 ;;
 catalog)
   echo '00|0'
-  echo 'BACKEND|0.9.36'
+  echo 'BACKEND|0.9.37'
   echo 'HEALTH|1'
   echo 'LIVE_REFRESH|1'
   echo 'PERSONAL|1'
@@ -281,7 +281,7 @@ personal-import|personal-clear|personal-delete)
   echo 'PERSONAL|OK'
   exit 0 ;;
 diagnostics)
-  printf 'Controller: 0.9.36\nArchitecture: %s\n' "$(uname -m)"
+  printf 'Controller: 0.9.37\nArchitecture: %s\n' "$(uname -m)"
   DNET=$(network_path 2>/dev/null) || DNET=""
   if [ -n "$DNET" ]; then DSTATE=$(local_link_state "$DNET"); else DSTATE=NO_ROUTE; fi
   printf 'LAN/Wi-Fi state: %s\n' "$DSTATE"
