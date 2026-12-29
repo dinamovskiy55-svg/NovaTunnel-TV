@@ -1590,7 +1590,7 @@ uptime_s() { awk '{print int($1)}' /proc/uptime; }
 # Passive receive-side evidence, not proof of egress identity or video playback.
 # Count substantial incoming bytes, not outbound retries or small keepalives.
 flow_reset() {
-  FLOW_PREV=""; FLOW_PREV_AT=0; FLOW_LAST_ACTIVE=0; FLOW_ACTIVE=0; FLOW_DEFERRED=0; FLOW_HOLD=35; FLOW_STREAK=0
+  FLOW_PREV=""; FLOW_PREV_AT=0; FLOW_LAST_ACTIVE=0; FLOW_ACTIVE=0; FLOW_DEFERRED=0; FLOW_HOLD=35; FLOW_STREAK=0; RECOVERY_PENDING=0
 }
 flow_read() {
   FLOW_CUR=""
@@ -1667,6 +1667,7 @@ flow_should_defer() {
   [ "$MISSES" -eq 0 ] || { [ "$MISMATCH_SEEN" = 0 ] && [ "${PROOF_UNAVAILABLE:-0}" = 1 ]; }
 }
 flow_defer() {
+  RECOVERY_PENDING=0
   if [ "$FLOW_DEFERRED" = 0 ]; then journal "HEALTH_DEFERRED_ACTIVE_TRAFFIC"; FLOW_DEFERRED=1; fi
   [ "$MISSES" -eq 0 ] || say DEGRADED_REACHABLE
 }
@@ -1695,6 +1696,26 @@ flow_recheck_before_recovery() {
   journal "HEALTH_LATE_TRAFFIC_PRESERVED"
   flow_defer
   NEXT=$(uptime_s)
+  return 0
+}
+# Require a second recovery decision after a probe-free interval when the
+# evidence is unavailable, rather than a positive identity/local failure.
+health_wait_recovery_confirmation() {
+  [ "${PROOF_UNAVAILABLE:-0}" = 1 ] && [ "$MISMATCH_SEEN" = 0 ] || return 1
+  check_stop
+  kill -0 "$A" 2>/dev/null && kill -0 "$X" 2>/dev/null && kill -0 "$H" 2>/dev/null && health_routes_match || return 1
+  [ "$(local_link_state "$NET")" = READY ] || return 1
+  HC_NOW=$(uptime_s)
+  case "$HC_NOW" in ''|*[!0-9]*) return 1;; esac
+  if [ "${RECOVERY_PENDING:-0}" -eq 0 ]; then
+    RECOVERY_PENDING="$((HC_NOW+30))"
+    journal "HEALTH_RECOVERY_CONFIRM_WAIT seconds=30"
+  elif [ "$HC_NOW" -ge "$RECOVERY_PENDING" ]; then
+    journal "HEALTH_RECOVERY_CONFIRMED"
+    return 1
+  fi
+  say "DEGRADED $MISSES 3"
+  NEXT="$RECOVERY_PENDING"
   return 0
 }
 record_exit() {
@@ -1895,7 +1916,7 @@ while :; do
       flow_after_probe
       check_stop
       [ "$MISSES" -eq 0 ] || journal "HEALTH_RESTORED misses=$MISSES"
-      MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0
+      MISSES=0; FIRST_MISS=0; MISMATCH_SEEN=0; RECOVERY_PENDING=0
       PROBE_GAP=60
       NEXT=$(($(uptime_s)+PROBE_GAP))
     else
@@ -1930,7 +1951,7 @@ while :; do
         check_stop
         if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then
           journal "HEALTH_WITNESS_ENTRY_UNVERIFIED"
-          if ! printf '%s\n' "$WITNESS" | grep -q '^warp=off$' && flow_recheck_before_recovery; then continue; fi
+          if ! printf '%s\n' "$WITNESS" | grep -q '^warp=off$' && { flow_recheck_before_recovery || health_wait_recovery_confirmation; }; then continue; fi
           touch "$RUN/entry-avoid"; retry "WARP entry unverified"
         fi
         journal "HEALTH_WITNESS_ENTRY_OK"
@@ -1938,7 +1959,7 @@ while :; do
         check_stop
         if [ "$SLOT" = 00 ]; then
           if ! printf '%s\n' "$WITNESS" | grep -q '^warp=on$'; then
-            if ! printf '%s\n' "$WITNESS" | grep -q '^warp=off$' && flow_recheck_before_recovery; then continue; fi
+            if ! printf '%s\n' "$WITNESS" | grep -q '^warp=off$' && { flow_recheck_before_recovery || health_wait_recovery_confirmation; }; then continue; fi
             retry "Xray WARP unverified"
           fi
         else
@@ -1951,13 +1972,13 @@ while :; do
               journal "HEALTH_WITNESS_EXIT_MISMATCH"
             else
               journal "HEALTH_WITNESS_EXIT_UNAVAILABLE"
-              if flow_recheck_before_recovery; then continue; fi
+              if flow_recheck_before_recovery || health_wait_recovery_confirmation; then continue; fi
             fi
             if switch_exit; then continue; fi
             avoid_candidate; retry "exit unverified"
           fi
         fi
-        if flow_recheck_before_recovery; then continue; fi
+        if flow_recheck_before_recovery || health_wait_recovery_confirmation; then continue; fi
         retry "global TUN proof unverified"
       fi
       say "DEGRADED $MISSES 3"
