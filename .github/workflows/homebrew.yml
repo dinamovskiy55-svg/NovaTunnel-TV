@@ -75,7 +75,7 @@ jobs:
               fi
             done
             gh release upload "$CHANNEL" discovery.txt icon.png apps.json --clobber
-            gh release edit "$CHANNEL" --notes "NovaTunnel TV $VERSION ($CHANNEL). Adaptive buffering allowance and last-second traffic recheck. DNS and LAN exceptions may bypass; physical TV validation required."
+            gh release edit "$CHANNEL" --notes "NovaTunnel TV $VERSION ($CHANNEL). Confirm uncertain outages before reconnecting; preserve active traffic. DNS and LAN exceptions may bypass; physical TV validation required."
           else
             gh release create "$CHANNEL" "$IPK" "$ZIP" "$ZIP.sha256" discovery.txt icon.png apps.json --target "$GITHUB_SHA" --prerelease --title "NovaTunnel TV — $CHANNEL" --notes "Includes safe abandoned-session recovery, first installation from the app and offline component upgrade. Requires compatible rooted ARM64 or experimental ARMv7 LAN or experimental Wi-Fi TV. No kill switch. Custom feed: https://github.com/dinamovskiy55-svg/NovaTunnel-TV/releases/download/$CHANNEL/apps.json"
           fi
@@ -94,6 +94,6 @@ jobs:
           cd publish
           TAG="v$VERSION"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" "com.novatunnel.tv_${VERSION}_all.ipk" "NovaTunnel-TV-$VERSION-install.zip" "NovaTunnel-TV-$VERSION-install.zip.sha256" --target "$SOURCE_SHA" --title "NovaTunnel TV $VERSION" --notes "Release: adaptive quiet window after large receive bursts, recheck for resumed traffic before destructive recovery, and expanded full monitoring-loop outage tests. Local process/route failures and identity mismatches still trigger recovery; passive traffic does not prove current country. Requires compatible rooted webOS; physical ARMv7 and Wi-Fi validation remains limited. IPv4 tunnel only; DNS and IPv6 may bypass. Update app from Homebrew, stop VPN, then update components." --latest
+            gh release create "$TAG" "com.novatunnel.tv_${VERSION}_all.ipk" "NovaTunnel-TV-$VERSION-install.zip" "NovaTunnel-TV-$VERSION-install.zip.sha256" --target "$SOURCE_SHA" --title "NovaTunnel TV $VERSION" --notes "Release: require a second recovery decision after a 30-second quiet interval for unavailable probes; cancel pending recovery when traffic resumes or verification succeeds. Local process/route failures and identity mismatches still trigger recovery; passive traffic does not prove current country. Requires compatible rooted webOS; physical ARMv7 and Wi-Fi validation remains limited. IPv4 tunnel only; DNS and IPv6 may bypass. Update app from Homebrew, stop VPN, then update components." --latest
           fi
           gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft == false and .isPrerelease == false)' | grep -qx true
