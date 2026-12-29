@@ -1,4 +1,8 @@
-# NovaTunnel TV 0.9.36 — release
+# NovaTunnel TV 0.9.37 — release
+
+## 0.9.37: Confirm uncertain outages before reconnecting
+
+When verification endpoints are unavailable but local processes and routes are healthy, wait 30 seconds before a second recovery decision. Resumed incoming traffic or a successful proof cancels pending recovery. Confirmed identity mismatches and local failures retain immediate handling. Physical LG testing is required.
 
 ## 0.9.36: Avoid unnecessary reconnects during buffered playback
 
