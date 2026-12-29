@@ -19,7 +19,7 @@ SLOT=UA; WANT=UA; PUB=203.0.113.8; LOC=UA; EXIT_IP="$PUB"; ENTRY=203.0.113.9; CO
 ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; PORT=500; A=101; X=102; H=103
 LEASE=0; SUPERVISED=1; START_UPTIME=996; B=""; L=""
 log(){ printf '%s | %s\n' "$(cat "$ROOT/clock")" "$*" >> "$ROOT/events"; }
-journal(){ log "J $*"; }
+journal(){ log "J $*"; if [ "$CASE" = transient_witness ] && [ "$1" = HEALTH_WITNESS_EXIT_UNAVAILABLE ] && [ ! -f "$ROOT/transient" ]; then elapsed > "$ROOT/transient"; fi; }
 say(){ log "S $*"; }
 elapsed(){ echo "$(( $(cat "$ROOT/clock") - 1000 ))"; }
 advance(){
@@ -96,6 +96,7 @@ curl(){
   late_mismatch) if [ "$PATHK" = entry ]; then OK=1; elif [ "$PATHK" = exit ]; then OK=1; COUNTRY=DE; fi;;
   relay_selective) if [ "$PATHK" = entry ] || [ -f "$ROOT/switched" ]; then OK=1; fi;;
   tun_failure) [ "$PATHK" = tun ] || OK=1;;
+  transient_witness) if [ "$PATHK" = entry ]; then OK=1; elif [ -f "$ROOT/transient" ] && [ "$E" -ge "$(( $(cat "$ROOT/transient")+12 ))" ]; then OK=1; fi;;
   recover) if [ "$E" -ge 100 ] || [ "$PATHK" = entry ]; then OK=1; fi;;
   geo_only) case "$KIND" in web*) OK=1;; esac; [ "$PATHK" != entry ] || OK=1;;
   mismatch_then_flow) [ "$PATHK" = entry ] && COUNTRY=UA || COUNTRY=DE; OK=1;;
@@ -128,7 +129,7 @@ def run(case, limit=280):
 def assert_has(r,msg): assert any(msg in x for x in r["events"]),r
 def assert_no(r,msg): assert not any(msg in x for x in r["events"]),r
 cases={}
-for c in ["active","burst20","burst90","relay_stall","relay_selective","tun_failure","entry_failure","recover","geo_only","mismatch_then_flow","fallback_geo","stop_during_probe","missing_counter","aether_crash","xray_crash","hev_crash","route_loss","peer_route","link_down","gateway_changed","resume_at_witness","small_resume","late_mismatch","late_route_loss"]:
+for c in ["active","burst20","burst90","relay_stall","relay_selective","tun_failure","entry_failure","recover","geo_only","mismatch_then_flow","fallback_geo","stop_during_probe","missing_counter","aether_crash","xray_crash","hev_crash","route_loss","peer_route","link_down","gateway_changed","resume_at_witness","small_resume","late_mismatch","late_route_loss","transient_witness"]:
     cases[c]=run(c)
 for c in ("active","burst20"):
     r=cases[c]; assert r["curl"]==0 and r["passive"]>0 and r["rc"]==0,r; assert_has(r,"HEALTH_DEFERRED_ACTIVE_TRAFFIC")
@@ -150,6 +151,8 @@ for c in ("resume_at_witness","small_resume"):
     r=cases[c]; assert_has(r,"HEALTH_LATE_TRAFFIC_PRESERVED"); assert_no(r,"SWITCH requested"); assert_no(r,"RETRY "); assert r["rc"]==0,r
 r=cases["late_mismatch"]; assert_has(r,"HEALTH_WITNESS_EXIT_MISMATCH"); assert_no(r,"HEALTH_LATE_TRAFFIC_PRESERVED"); assert_has(r,"RETRY exit unverified")
 r=cases["late_route_loss"]; assert_no(r,"HEALTH_LATE_TRAFFIC_PRESERVED"); assert_has(r,"RETRY exit unverified")
+r=cases["transient_witness"]; assert_has(r,"HEALTH_WITNESS_EXIT_UNAVAILABLE"); assert_has(r,"HEALTH_RECOVERY_CONFIRM_WAIT"); assert_has(r,"HEALTH_RESTORED"); assert_no(r,"SWITCH requested"); assert_no(r,"RETRY ")
+r=cases["relay_stall"]; assert_has(r,"HEALTH_RECOVERY_CONFIRM_WAIT"); assert_has(r,"HEALTH_RECOVERY_CONFIRMED")
 # The extended buffering allowance is bounded: a genuine stall is recovered.
 cases["buffer_stall"]=run("buffer_stall",limit=380)
 r=cases["buffer_stall"]; assert_has(r,"HEALTH_BUFFER_WINDOW seconds=100"); assert_has(r,"HEALTH_RESUMED_IDLE"); assert_has(r,"RETRY exit unverified")
