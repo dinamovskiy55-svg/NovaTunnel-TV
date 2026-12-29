@@ -130,7 +130,9 @@ def assert_has(r,msg): assert any(msg in x for x in r["events"]),r
 def assert_no(r,msg): assert not any(msg in x for x in r["events"]),r
 cases={}
 for c in ["active","burst20","burst90","relay_stall","relay_selective","tun_failure","entry_failure","recover","geo_only","mismatch_then_flow","fallback_geo","stop_during_probe","missing_counter","aether_crash","xray_crash","hev_crash","route_loss","peer_route","link_down","gateway_changed","resume_at_witness","small_resume","late_mismatch","late_route_loss","transient_witness"]:
-    cases[c]=run(c)
+    # The geo-only case first exhausts the existing 120s reachable grace,
+    # then must complete the additional 30s confirmation and witness probes.
+    cases[c]=run(c,limit=340 if c=="geo_only" else 280)
 for c in ("active","burst20"):
     r=cases[c]; assert r["curl"]==0 and r["passive"]>0 and r["rc"]==0,r; assert_has(r,"HEALTH_DEFERRED_ACTIVE_TRAFFIC")
 r=cases["relay_stall"]; assert_has(r,"HEALTH_RESUMED_IDLE"); assert_has(r,"HEALTH_MISS attempt=3"); assert_has(r,"HEALTH_WITNESS_ENTRY_OK"); assert_has(r,"HEALTH_WITNESS_EXIT_UNAVAILABLE"); assert_has(r,"RETRY exit unverified")
@@ -138,7 +140,7 @@ r=cases["relay_selective"]; assert_has(r,"EXIT_SWITCH_OK UA"); assert_no(r,"RETR
 r=cases["tun_failure"]; assert_has(r,"RETRY global TUN proof unverified"); assert_no(r,"SWITCH requested")
 r=cases["entry_failure"]; assert_has(r,"RETRY WARP entry unverified"); assert_no(r,"SWITCH requested")
 r=cases["recover"]; assert_has(r,"HEALTH_RESTORED"); assert_no(r,"SWITCH requested")
-r=cases["geo_only"]; assert_has(r,"HEALTH_WEB_OK_GEO_UNVERIFIED"); assert_has(r,"HEALTH_RECOVERY_REQUIRED no_grace"); assert_has(r,"RETRY exit unverified")
+r=cases["geo_only"]; assert_has(r,"HEALTH_WEB_OK_GEO_UNVERIFIED"); assert_has(r,"HEALTH_RECOVERY_REQUIRED no_grace"); assert_has(r,"RETRY exit unverified"); assert_has(r,"HEALTH_RECOVERY_CONFIRM_WAIT"); assert_has(r,"HEALTH_RECOVERY_CONFIRMED"); assert r["rc"]==21,r
 r=cases["mismatch_then_flow"]; assert_has(r,"HEALTH_MISS attempt=3 primary_unavailable=0"); assert_has(r,"HEALTH_WITNESS_EXIT_MISMATCH")
 r=cases["fallback_geo"]; assert_has(r,"HEALTH_FALLBACK_SAME_EXIT"); assert_no(r,"RETRY ")
 r=cases["stop_during_probe"]; assert_has(r,"STOP"); assert_no(r,"SWITCH requested")
